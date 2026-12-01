@@ -1210,6 +1210,7 @@ function initCompactLayout() {
 
                 if (metadata) {
                     metadata.imc = imcVal;
+                    metadata.talla_cm = tallaCm;
                 }
 
                 const data = {
@@ -1217,9 +1218,6 @@ function initCompactLayout() {
                     edad,
                     peso_kg: peso,
                     estatura_m: estatura,
-                    talla_cm: tallaCm,
-                    imc: imcVal,
-                    bmi: imcVal,
                     sexo,
                     actividad,
                     diagnostico,
@@ -2405,22 +2403,23 @@ window.loadPatient = async (id) => {
         AppState.patient.ia_report = data.ia_report || null;
         AppState.patient.metadata = JSON.parse(JSON.stringify(data.metadata || {}));
 
-        if (data.metadata && data.metadata.patient_type) {
-            const pType = data.metadata.patient_type;
-            AppState.patient.type = pType;
-            if (pType === 'adult') {
-                const el = document.getElementById('ptAdult');
-                if (el) el.checked = true;
-            } else if (pType === 'pediatric') {
-                const el = document.getElementById('ptPediatric');
-                if (el) el.checked = true;
-            } else if (pType === 'neonate') {
-                const el = document.getElementById('ptNeonate');
-                if (el) el.checked = true;
-            }
-            if (typeof window.updatePatientModeUI === 'function') {
-                window.updatePatientModeUI(pType);
-            }
+        const activeLocFallback = (() => {
+            try { return JSON.parse(localStorage.getItem('activeLocation') || 'null'); } catch(e) { return null; }
+        })();
+        const pType = (data.metadata && data.metadata.patient_type) || activeLocFallback?.patientType || 'adult';
+        AppState.patient.type = pType;
+        if (pType === 'adult') {
+            const el = document.getElementById('ptAdult');
+            if (el) el.checked = true;
+        } else if (pType === 'pediatric') {
+            const el = document.getElementById('ptPediatric');
+            if (el) el.checked = true;
+        } else if (pType === 'neonate') {
+            const el = document.getElementById('ptNeonate');
+            if (el) el.checked = true;
+        }
+        if (typeof window.updatePatientModeUI === 'function') {
+            window.updatePatientModeUI(pType);
         }
 
         if (data.metadata && data.metadata.weight_history) {
@@ -2598,8 +2597,12 @@ window.loadPatient = async (id) => {
             if (welcomeBox) welcomeBox.style.display = 'block';
         }
 
-        // Trigger calc
+        // Trigger calc & anthropometric boxes (Frisancho / Ross-Chumlea)
         calculateRequirements();
+        const frisanchoBox = document.getElementById('frisanchoContainer');
+        if (frisanchoBox) frisanchoBox.style.display = 'block';
+        if (typeof updateAnthropometry === 'function') updateAnthropometry();
+        if (typeof calcChumleaWeight === 'function') calcChumleaWeight();
         const histModal = document.getElementById('historyModal');
         if (histModal) histModal.classList.remove('active');
 
@@ -5771,8 +5774,8 @@ async function resetPatientForm(skipConfirm = false, silent = false) {
         if (el) el.value = (id === 'edemaGrade') ? '0' : '';
     });
 
-    // 4. Clear Dynamic UI
-    const containers = ['examsContainer', 'iaResultContainer', 'rossContainer', 'frisanchoContainer'];
+    // 4. Clear Dynamic UI (NOTE: Never wipe #frisanchoContainer or #estContainerStacked - they hold static UI!)
+    const containers = ['examsContainer', 'iaResultContainer'];
     containers.forEach(id => {
         const el = document.getElementById(id);
         if (el) {
@@ -5780,6 +5783,24 @@ async function resetPatientForm(skipConfirm = false, silent = false) {
             el.style.display = 'none';
         }
     });
+
+    // Keep Frisancho & Ross/Chumlea boxes visible and cleanly reset their labels
+    const frisanchoBox = document.getElementById('frisanchoContainer');
+    if (frisanchoBox) frisanchoBox.style.display = 'block';
+    const frisanchoSel = document.getElementById('frisanchoMethodSelect');
+    if (frisanchoSel) delete frisanchoSel.dataset.userModified;
+    ['lblCBStatus', 'lblAMBStatus', 'lblAGBStatus'].forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.innerHTML = '--';
+    });
+    const valRossBadge = document.getElementById('valRossStatureBadge');
+    if (valRossBadge) valRossBadge.innerText = '-- cm';
+    const valChumleaBadge = document.getElementById('valChumleaWeightBadge');
+    if (valChumleaBadge) valChumleaBadge.innerText = '-- kg';
+    const anthInd = document.getElementById('anthIndicator');
+    if (anthInd) anthInd.style.left = '50%';
+    const anthDate = document.getElementById('valAnthDate');
+    if (anthDate) anthDate.innerText = 'Última act: --';
 
     const noteContainer = document.getElementById('clinicalNoteContainer');
     if (noteContainer) {
@@ -7399,6 +7420,7 @@ Hospital Regional de Antofagasta`;
         if (AppState.patient) {
             AppState.patient.metadata = AppState.patient.metadata || {};
             AppState.patient.metadata.has_vi = true;
+            AppState.patient.metadata.evaluado = true;
             AppState.patient.metadata.fecha_vi = new Date().toISOString();
             AppState.patient.metadata.fecha_evaluacion = new Date().toISOString();
             AppState.patient.evaluado = true;
@@ -7407,9 +7429,7 @@ Hospital Regional de Antofagasta`;
             }
             if (typeof supabaseClient !== 'undefined' && supabaseClient && AppState.patient.id && !String(AppState.patient.id).startsWith('pat_')) {
                 supabaseClient.from('pacientes').update({
-                    evaluado: true,
-                    metadata: AppState.patient.metadata,
-                    updated_at: new Date()
+                    metadata: AppState.patient.metadata
                 }).eq('id', AppState.patient.id).then(() => {});
             }
         }
@@ -8129,6 +8149,7 @@ ${cargoFirma} - Unidad de Nutrición HRA`;
         if (AppState.patient) {
             AppState.patient.metadata = AppState.patient.metadata || {};
             AppState.patient.metadata.has_vgo = true;
+            AppState.patient.metadata.evaluado = true;
             AppState.patient.metadata.fecha_vgo = new Date().toISOString();
             AppState.patient.metadata.fecha_evaluacion = new Date().toISOString();
             AppState.patient.evaluado = true;
@@ -8137,9 +8158,7 @@ ${cargoFirma} - Unidad de Nutrición HRA`;
             }
             if (typeof supabaseClient !== 'undefined' && supabaseClient && AppState.patient.id && !String(AppState.patient.id).startsWith('pat_')) {
                 supabaseClient.from('pacientes').update({
-                    evaluado: true,
-                    metadata: AppState.patient.metadata,
-                    updated_at: new Date()
+                    metadata: AppState.patient.metadata
                 }).eq('id', AppState.patient.id).then(() => {});
             }
         }
@@ -10524,6 +10543,7 @@ window.applyCensusChanges = async function() {
                 created_at: nowIso,
                 user_id: currentUserId || null,
                 metadata: {
+                    patient_type: activeLoc.patientType || 'adult',
                     num_ficha: change.num_ficha || '',
                     regimen: change.regimen || '',
                     patologia_dm: !!change.patologia_dm,
@@ -10562,12 +10582,12 @@ window.applyCensusChanges = async function() {
                                 if (change.patologia_dm !== undefined) meta.patologia_dm = change.patologia_dm;
                                 if (change.observaciones) meta.observaciones_generales = change.observaciones;
                                 
-                                await supabaseClient.from('pacientes').update({
+                                const transferUpdate = {
                                     cama: change.toBed,
-                                    metadata: meta,
-                                    edad: change.edad || undefined,
-                                    updated_at: new Date().toISOString()
-                                }).eq('id', dbId);
+                                    metadata: meta
+                                };
+                                if (change.edad) transferUpdate.edad = change.edad;
+                                await supabaseClient.from('pacientes').update(transferUpdate).eq('id', dbId);
                             }
                             if (change.displacedOldPatientId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(change.displacedOldPatientId)) {
                                 const { data: oldP } = await supabaseClient.from('pacientes').select('metadata').eq('id', change.displacedOldPatientId).maybeSingle();
@@ -10587,6 +10607,7 @@ window.applyCensusChanges = async function() {
                                 estado_sala: 'activo',
                                 user_id: currentUserId || null,
                                 metadata: {
+                                    patient_type: activeLoc.patientType || 'adult',
                                     num_ficha: change.num_ficha || '',
                                     regimen: change.regimen || '',
                                     patologia_dm: !!change.patologia_dm,
@@ -10645,6 +10666,7 @@ window.applyCensusChanges = async function() {
                                 estado_sala: 'activo',
                                 user_id: currentUserId || null,
                                 metadata: {
+                                    patient_type: activeLoc.patientType || 'adult',
                                     num_ficha: change.num_ficha || '',
                                     regimen: change.regimen || '',
                                     patologia_dm: !!change.patologia_dm,
@@ -11070,7 +11092,7 @@ window.quickUpdatePatientField = async function(id, field, value) {
 
     // 2. Update Supabase
     if (supabaseClient) {
-        const { data: p } = await supabaseClient.from('pacientes').select('metadata, peso_kg, estatura_m, talla_cm').eq('id', id).single();
+        const { data: p } = await supabaseClient.from('pacientes').select('metadata, peso_kg, estatura_m, edad').eq('id', id).single();
         if (p) {
             updatedMetadata = { ...(p.metadata || {}) };
             if (field === 'nombre') updateObj.nombre = value;
@@ -11078,31 +11100,26 @@ window.quickUpdatePatientField = async function(id, field, value) {
             else if (field === 'edad') updateObj.edad = value ? parseInt(value) : 0;
             else if (field === 'sexo') updateObj.sexo = value;
             else if (field === 'peso_kg') {
-                const pKg = value ? parseFloat(String(value).replace(',', '.')) : null;
+                const parsedPKg = value ? parseFloat(String(value).replace(',', '.')) : null;
+                const pKg = (parsedPKg && !isNaN(parsedPKg) && parsedPKg > 0) ? parsedPKg : null;
                 updateObj.peso_kg = pKg;
-                const { meters } = window.parseSmartHeight(p.estatura_m || p.talla_cm);
+                const { meters } = window.parseSmartHeight(p.estatura_m || p.metadata?.talla_cm);
                 if (meters > 0 && pKg > 0) {
                     updatedMetadata.imc = parseFloat((pKg / (meters * meters)).toFixed(1));
                     updatedMetadata.estado_nutricional = window.computeNutritionalStatusAbbrev(updatedMetadata.imc, p.edad).abbrev;
-                    updateObj.imc = updatedMetadata.imc;
-                    updateObj.bmi = updatedMetadata.imc;
                 } else {
-                    updateObj.imc = null;
-                    updateObj.bmi = null;
+                    updatedMetadata.imc = null;
                 }
                 updateObj.metadata = updatedMetadata;
             } else if (field === 'talla_cm' || field === 'estatura_m') {
                 const { meters, cm } = window.parseSmartHeight(value);
-                updateObj.talla_cm = cm || null;
-                updateObj.estatura_m = meters || null;
+                updateObj.estatura_m = meters > 0 ? meters : null;
+                updatedMetadata.talla_cm = cm > 0 ? cm : null;
                 if (p.peso_kg && meters > 0) {
                     updatedMetadata.imc = parseFloat((p.peso_kg / (meters * meters)).toFixed(1));
                     updatedMetadata.estado_nutricional = window.computeNutritionalStatusAbbrev(updatedMetadata.imc, p.edad).abbrev;
-                    updateObj.imc = updatedMetadata.imc;
-                    updateObj.bmi = updatedMetadata.imc;
                 } else {
-                    updateObj.imc = null;
-                    updateObj.bmi = null;
+                    updatedMetadata.imc = null;
                 }
                 updateObj.metadata = updatedMetadata;
             } else if (field === 'num_ficha') {
@@ -11883,10 +11900,10 @@ window.togglePatientEvalStatus = async function(patientId, evalType, event) {
 
     // 3. Sync to Supabase in background asynchronously (fire-and-forget, non-blocking)
     if (typeof supabaseClient !== 'undefined' && supabaseClient && !String(patientId).startsWith('pat_')) {
+        p.metadata = p.metadata || {};
+        p.metadata.evaluado = !!p.evaluado;
         supabaseClient.from('pacientes').update({
-            evaluado: p.evaluado,
-            metadata: p.metadata,
-            updated_at: new Date()
+            metadata: p.metadata
         }).eq('id', patientId).then(() => {}).catch(e => {
             console.warn("Error updating eval status in Supabase:", e);
         });
