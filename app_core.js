@@ -7287,7 +7287,8 @@ function initGlobalEvents() {
         const tolerancia = document.getElementById('evoTolerancia')?.value || "Adecuada";
         const des = document.getElementById('diagnosticoPES')?.value || "Sin diagnóstico ingresado";
 
-        const pesoFisico = p.peso || 0;
+        const rawPesoVI = parseFloat(String(document.getElementById('peso')?.value || '').replace(',', '.'));
+        const pesoFisico = (!isNaN(rawPesoVI) && rawPesoVI > 0) ? rawPesoVI : (p.peso || 0);
         const pesoCalc = document.getElementById('pesoCalculoSelect')?.value === 'real' ? pesoFisico : (p.peso_calculo || pesoFisico);
 
         let estaturaM = p.estatura || 0;
@@ -7373,12 +7374,15 @@ function initGlobalEvents() {
 
         const userName = AppState.user?.user_metadata?.full_name || "[Nombre del Profesional]";
 
-        // Gastrointestinal symptoms
+        // Gastrointestinal symptoms (DOM toggle with fallback to AppState.patient.anamnesis)
         const getToggleVal = (id) => {
             const group = document.querySelector(`.toggle-btn-group[data-id="${id}"]`);
-            if (!group) return 'no';
-            const activeBtn = group.querySelector('.btn-toggle.active');
-            return activeBtn ? activeBtn.innerText.trim().toLowerCase() : 'no';
+            if (group) {
+                const activeBtn = group.querySelector('.btn-toggle.active');
+                if (activeBtn) return activeBtn.innerText.trim().toLowerCase();
+            }
+            const stored = AppState.patient?.anamnesis?.[id];
+            return stored ? String(stored).trim().toLowerCase() : 'no';
         };
 
         const nauseasStr = `Náuseas (${getToggleVal('sintomaNauseas')})`;
@@ -7521,41 +7525,56 @@ ${nutriSign}  - Nutricionista UPC Neonatal`;
             const dataAntropoStr = isEstimated ? 'Antropometría estimada' : 'Antropometría en bipedestación';
 
             // Anamnesis and gastro signs
-            const dSign = getToggleVal('anamnesisDentadura') === 'sí' ? '+' : '-';
-            const alSign = getToggleVal('anamnesisAlergias') === 'sí' ? '+' : '-';
-            const degSign = getToggleVal('anamnesisDeglucion') === 'sí' ? '+' : '-';
-            const apSign = getToggleVal('anamnesisApetito') === 'sí' ? '+' : '-';
+            const isYesVal = (v) => v === 'sí' || v === 'si';
+            const dSign = isYesVal(getToggleVal('anamnesisDentadura')) ? '+' : '-';
+            const alSign = isYesVal(getToggleVal('anamnesisAlergias')) ? '+' : '-';
+            const degSign = isYesVal(getToggleVal('anamnesisDeglucion')) ? '+' : '-';
+            const apSign = isYesVal(getToggleVal('anamnesisApetito')) ? '+' : '-';
 
-            const nSign = getToggleVal('sintomaNauseas') === 'sí' ? '+' : '-';
-            const vSign = getToggleVal('sintomaVomitos') === 'sí' ? '+' : '-';
-            const rSign = getToggleVal('sintomaReflujo') === 'sí' ? '+' : '-';
-            const depSign = getToggleVal('sintomaDeposiciones') === 'sí' ? '-' : '+';
-            const distSign = getToggleVal('sintomaDistension') === 'sí' ? '+' : '-';
-            const gSign = getToggleVal('sintomaGases') === 'sí' ? '+' : '-';
+            const nSign = isYesVal(getToggleVal('sintomaNauseas')) ? '+' : '-';
+            const vSign = isYesVal(getToggleVal('sintomaVomitos')) ? '+' : '-';
+            const rSign = isYesVal(getToggleVal('sintomaReflujo')) ? '+' : '-';
+            const diarreaSign = isYesVal(getToggleVal('sintomaDeposiciones')) ? '+' : '-';
+            const distSign = isYesVal(getToggleVal('sintomaDistension')) ? '+' : '-';
+            const gSign = isYesVal(getToggleVal('sintomaGases')) ? '+' : '-';
 
             const dietoterapiaFinal = dietoterapiaFinalBase;
+
+            const nrsParsed = (p.nrs2002 && p.nrs2002.score !== undefined && p.nrs2002.score !== null)
+                ? parseInt(p.nrs2002.score)
+                : (!isNaN(parseInt(nrsTotal)) ? parseInt(nrsTotal) : null);
+            const nrsScoreLine = (nrsParsed !== null && !isNaN(nrsParsed))
+                ? `${nrsParsed} ${nrsParsed === 1 ? 'punto' : 'puntos'}`
+                : 'No evaluado';
+            const nrsInterpLine = (nrsParsed !== null && !isNaN(nrsParsed))
+                ? `${nrsClassif ? nrsClassif.toLowerCase() : (nrsParsed >= 3 ? 'con riesgo de malnutrición' : 'sin riesgo nutricional')}. Paciente ${nrsParsed >= 3 ? 'requiere soporte nutricional' : 'no requiere soporte nutricional'}`
+                : 'Pendiente de tamizaje nutricional';
+
+            const pesoViDisp = pesoFisico > 0 ? `${pesoFisico} Kg` : '--';
+            const tallaViDisp = parseFloat(cm) > 0 ? `${(parseFloat(cm) / 100).toFixed(2).replace('.', ',')} mt` : '--';
+            const imcViDisp = (imcValText && imcValText !== '--') ? `${imcValText.replace('.', ',')} kg/mt2 (${clasifIMC})` : '--';
 
             viText = `INGRESO NUTRICIONAL 
 
 ${dataAntropoStr} 
-• Peso: ${pesoFisico} Kg        • Talla: ${(cm / 100).toFixed(2).replace('.', ',')} mt           IMC: ${imcValText.replace('.', ',')} kg/mt2 (${clasifIMC})
+• Peso: ${pesoViDisp}        • Talla: ${tallaViDisp}           IMC: ${imcViDisp}
 
 Screening NRS 2002:
-·	Puntaje: ${nrsTotal} ${parseInt(nrsTotal) === 1 ? 'punto' : 'puntos'}
-·	Interpretación: ${nrsClassif ? nrsClassif.toLowerCase() : 'sin riesgo nutricional'}. Paciente ${parseInt(nrsTotal) >= 3 ? 'requiere soporte nutricional' : 'no requiere soporte nutricional'}
+·	Puntaje: ${nrsScoreLine}
+·	Interpretación: ${nrsInterpLine}
 
 Anamnesis alimentaria:
-Dentadura (${dSign}) - Alergias alimentarias (${alSign}) Intolerancia alimentaria (-) Dificultad para deglutir (${degSign}) apetito (${apSign}) 
+Dentadura (${dSign}) - Alergias alimentarias (${alSign}) Intolerancia alimentaria (-) Dificultad para deglutir (${degSign}) Apetito (${apSign}) 
 
 Síntomas gastrointestinales:
-Náuseas (${nSign}) Vómitos (${vSign}) Reflujo gastroesofágico (${rSign}) Deposiciones (${depSign}) Distensión abd (${distSign}) gases (${gSign}) 
+Náuseas (${nSign}) Vómitos (${vSign}) Reflujo gastroesofágico (${rSign}) Diarrea (${diarreaSign}) Distensión abd (${distSign}) Gases (${gSign}) 
 
 
 Dietoterapia: ${dietoterapiaFinal} 
 
 Plan: 
 Seguimiento de deposiciones, síntomas gastrointestinales, presión arterial y glicemias. 
-informar eventualidades
+Informar eventualidades.
 
 
 ${userName}
@@ -7644,14 +7663,20 @@ Hospital Regional de Antofagasta`;
             return list.length > 0 ? list.join(', ') : 'Sin antecedentes crónicos registrados';
         })();
 
+        const pName = document.getElementById('nombre')?.value?.trim() || p.nombre || 'Paciente';
+        const rawAgeInput = parseFloat(document.getElementById('edad')?.value) || p.edad || 0;
         let ageStr = '--';
-        if (p.ageParts) {
+        if (p.ageParts && (p.type === 'pediatric' || p.type === 'neonate')) {
             ageStr = `${p.ageParts.y} años ${p.ageParts.m} meses`;
+        } else if (rawAgeInput > 0) {
+            ageStr = `${rawAgeInput} años`;
         }
 
-        const sexStr = p.sexo === 'm' ? 'Masculino' : (p.sexo === 'f' ? 'Femenino' : 'No especificado');
+        const liveSexVal = document.getElementById('sexo')?.value || p.sexo;
+        const sexStr = liveSexVal === 'm' ? 'Masculino' : (liveSexVal === 'f' ? 'Femenino' : 'No especificado');
 
-        const pesoFisico = p.peso || 0;
+        const rawPesoVI = parseFloat(String(document.getElementById('peso')?.value || '').replace(',', '.'));
+        const pesoFisico = (!isNaN(rawPesoVI) && rawPesoVI > 0) ? rawPesoVI : (p.peso || 0);
         const pesoCalc = document.getElementById('pesoCalculoSelect')?.value === 'real' ? pesoFisico : (p.peso_calculo || pesoFisico);
         let estM = p.estatura || 0;
         if (!estM) {
@@ -7732,22 +7757,38 @@ Hospital Regional de Antofagasta`;
             fNacStr = `${d}/${mm}/${y}`;
         }
 
-        // Obtener valores de la Anamnesis y STRONGkids / NRS 2002
+        // Obtener valores de la Anamnesis y STRONGkids / NRS 2002 (con fallback al DOM)
         const anam = p.anamnesis || {};
         const sk = p.strongkids || { score: 0, classification: 'Riesgo bajo' };
-        const nrs = p.nrs2002 || { score: 0, classification: 'Sin riesgo nutricional' };
+        const domNrsScore = parseInt(document.getElementById('nrsTotalScore')?.innerText);
+        const domNrsClassif = document.getElementById('nrsClassif')?.innerText?.trim();
+        const nrs = (p.nrs2002 && p.nrs2002.score !== undefined && p.nrs2002.score !== null)
+            ? p.nrs2002
+            : {
+                score: !isNaN(domNrsScore) ? domNrsScore : 0,
+                classification: domNrsClassif || (!isNaN(domNrsScore) && domNrsScore >= 3 ? 'Con riesgo de malnutrición' : 'Sin riesgo nutricional')
+            };
 
-        const nauseasVal = anam.sintomaNauseas || 'No';
-        const vomitosVal = anam.sintomaVomitos || 'No';
-        const reflujoVal = anam.sintomaReflujo || 'No';
-        const deposicionesVal = anam.sintomaDeposiciones || 'No';
-        const distensionVal = anam.sintomaDistension || 'No';
-        const gasesVal = anam.sintomaGases || 'No';
+        const getVgoAnam = (id, fallbackVal) => {
+            const grp = document.querySelector(`.toggle-btn-group[data-id="${id}"]`);
+            if (grp) {
+                const act = grp.querySelector('.btn-toggle.active');
+                if (act) return act.innerText.trim();
+            }
+            return anam[id] || fallbackVal;
+        };
 
-        const dentaduraVal = anam.anamnesisDentadura || 'Sí';
-        const alergiasVal = anam.anamnesisAlergias || 'No';
-        const deglucionVal = anam.anamnesisDeglucion || 'No';
-        const apetitoVal = anam.anamnesisApetito || 'Sí';
+        const nauseasVal = getVgoAnam('sintomaNauseas', 'No');
+        const vomitosVal = getVgoAnam('sintomaVomitos', 'No');
+        const reflujoVal = getVgoAnam('sintomaReflujo', 'No');
+        const deposicionesVal = getVgoAnam('sintomaDeposiciones', 'No');
+        const distensionVal = getVgoAnam('sintomaDistension', 'No');
+        const gasesVal = getVgoAnam('sintomaGases', 'No');
+
+        const dentaduraVal = getVgoAnam('anamnesisDentadura', 'Sí');
+        const alergiasVal = getVgoAnam('anamnesisAlergias', 'No');
+        const deglucionVal = getVgoAnam('anamnesisDeglucion', 'No');
+        const apetitoVal = getVgoAnam('anamnesisApetito', 'Sí');
 
         // Obtener diagnóstico médico
         const dxMedico = document.getElementById('diagnostico')?.value || p.diagnostico || 'Sin diagnóstico médico';
@@ -7786,7 +7827,7 @@ Hospital Regional de Antofagasta`;
         const kcalFinal = totalKcalVal > 0 ? Math.round(totalKcalVal) : Math.round(goal);
         const protFinal = totalProtVal > 0 ? totalProtVal.toFixed(1) : pTotal.toFixed(1);
 
-        const pesoAportes = p.pesoAjustado || pesoFisico || 1;
+        const pesoAportes = pesoCalc > 0 ? pesoCalc : (pesoFisico || 1);
         let aporteStr = `Aporte: ${kcalFinal} kcal`;
         if (pesoAportes > 0) {
             aporteStr += ` (${(kcalFinal / pesoAportes).toFixed(1)} kcal/kg)`;
@@ -7942,13 +7983,27 @@ o Interpretación: ${(nrs.classification || 'Sin riesgo nutricional').toUpperCas
         const factorKcalVal = reqs.factorKcalVal || (pesoCalc > 0 && goal > 0 ? (goal / pesoCalc).toFixed(0) : 0);
         const factorProtVal = reqs.factorProtVal || (pesoCalc > 0 && pTotal > 0 ? (pTotal / pesoCalc).toFixed(1) : 0);
 
-        // Aporte & Ingesta Oral
+        // Aporte & Ingesta Oral (solo mencionar consumo oral cuando hay régimen oral activo)
         const curKcal = document.getElementById('valKcal')?.innerText || '0';
         const curProt = document.getElementById('valProt')?.innerText || '0';
         const curCho = document.getElementById('valCHO')?.innerText || '0';
         const curLip = document.getElementById('valLip')?.innerText || '0';
         const intakePercent = document.getElementById('oralIntakePercent')?.value || '100';
-        const intakeMention = `(Paciente consume el ${intakePercent}% de su ingesta alimentaria según régimen)`;
+        const detectedRouteVgo = window.detectFeedingRoute ? window.detectFeedingRoute() : 'oral';
+        const oralDietValVgo = document.getElementById('oralDietType')?.value || 'custom';
+        const hasOralForMention = oralDietValVgo !== 'cero' && (detectedRouteVgo === 'oral' || detectedRouteVgo === 'mixta');
+        const intakeMention = hasOralForMention ? ` (Paciente consume el ${intakePercent}% de su ingesta alimentaria según régimen)` : '';
+
+        // Cobertura condicional simple (>=80% vs <80% vs Régimen Cero sin aporte)
+        const curKcalNum = parseFloat(curKcal) || 0;
+        const curProtNum = parseFloat(curProt) || 0;
+        const covKcalPct = goal > 0 ? (curKcalNum / goal) * 100 : 0;
+        const covProtPct = pTotal > 0 ? (curProtNum / pTotal) * 100 : 0;
+        const coverageObsText = (detectedRouteVgo === 'cero' && curKcalNum <= 0)
+            ? 'En Régimen Cero sin aporte nutricional actual'
+            : (goal > 0 && covKcalPct >= 80 && (pTotal <= 0 || covProtPct >= 80))
+                ? 'Cubre requerimientos calórico-proteicos'
+                : 'Cubre parcialmente requerimientos, requiere seguimiento/suplementación';
 
         // Format selection
         const selFormatEl = document.getElementById('vgoFormatSelect');
@@ -7965,9 +8020,9 @@ o Interpretación: ${(nrs.classification || 'Sin riesgo nutricional').toUpperCas
             vgoText = `Valoracion global objetiva
 ANTROPOMETRÍA
 Datos Antropométricos:  ${dataAntropoStr}
-Peso: ${pesoFisico} kg	
-Talla: ${tallaMt} mt 				
-IMC: ${imcNum > 0 ? imcNum.toFixed(1) : imcVal} kg/m2
+Peso: ${pesoFisico > 0 ? `${pesoFisico} kg` : '--'}	
+Talla: ${tallaMt !== '--' ? `${tallaMt} mt` : '--'} 				
+IMC: ${imcNum > 0 ? `${imcNum.toFixed(1)} kg/m2` : (imcVal !== '--' ? `${imcVal} kg/m2` : '--')}
 CB: ${cbStdLine}
 Screening nutricional:  ${nrs.score || 0}  pts, ${nrs.score >= 3 ? 'con riesgo de malnutrición.' : 'sin riesgo nutricional.'}  
 
@@ -7982,14 +8037,14 @@ REQUERIMIENTOS NUTRICIONALES
 Calorías: ${Math.round(goal)} kcals (${factorKcalVal} kcal/kg peso)
 Proteínas: ${pTotal.toFixed(1)} gr        (${factorProtVal} gr/kg peso)
 
-Aporte: ${curKcal} kcals, ${curProt} gr prot, ${curCho} gr cho, ${curLip} gr lip ${intakeMention}
+Aporte: ${curKcal} kcals, ${curProt} gr prot, ${curCho} gr cho, ${curLip} gr lip${intakeMention}
 
 DIETOTERAPIA: 
 ${dietoterapiaStr}
 ${customStructureText}
 Observaciones/Plan:
 o Paciente tolerando nutrición
-o Producto cubre requerimientos nutricionales calóricos proteicos
+o ${coverageObsText}
 o Seguimiento a deposiciones, tolerancia 
 o Seguimiento nutricional continuo
 
@@ -8001,11 +8056,11 @@ Hospital Regional de Antofagasta`;
 
         } else if (selectedFormat === 'eval_nutri') {
             // EVALUACIÓN POR NUTRICIONISTA (VALORACION GLOBAL OBJETIVA)
-            const alergiasNutri = alergiasVal === 'Sí' ? (anam.alergiasDetalle || 'Presenta alergias') : '-';
-            const deglucionNutri = deglucionVal === 'Sí' ? '(+) Presenta trastorno' : '(-)';
-            const viaAlim = formula ? 'Enteral' : 'oral';
-            const transitoNutri = (deposicionesVal === 'Sí' || deposicionesVal === 'Normal') ? '(+) Conservado' : (deposicionesVal === 'No' ? 'Sin deposiciones' : '(+)');
-            const tallaCmVal = cm > 0 ? cm : (tallaMt !== '--' ? Math.round(parseFloat(tallaMt) * 100) : '--');
+            const alergiasNutri = (alergiasVal === 'Sí' || alergiasVal === 'Si') ? (anam.alergiasDetalle || 'Presenta alergias') : '-';
+            const deglucionNutri = (deglucionVal === 'Sí' || deglucionVal === 'Si') ? '(+) Presenta trastorno' : '(-)';
+            const viaAlim = window.getFeedingRouteLabel ? window.getFeedingRouteLabel(detectedRouteVgo) : 'Vía Oral';
+            const transitoNutri = (deposicionesVal === 'Sí' || deposicionesVal === 'Si') ? 'Alterado (diarrea)' : 'Conservado (sin diarrea)';
+            const tallaCmVal = parseFloat(cm) > 0 ? cm : (tallaMt !== '--' ? Math.round(parseFloat(tallaMt) * 100) : '--');
             const cBraqStr = cbStdLine !== 'No evaluado' ? cbStdLine : (cBraquialVal && cBraquialVal !== '[Completar]' ? `${cBraquialVal} cm` : 'No evaluado');
 
             let tamizajeBlock = "";
@@ -8038,8 +8093,8 @@ Riesgo de LPP según Escala de Braden
 ·	${riesgoLpp}
 
 Datos antropométricos: 
--	Peso: ${pesoFisico} Kg  
--	Talla: ${tallaCmVal} cm.
+-	Peso: ${pesoFisico > 0 ? `${pesoFisico} Kg` : '--'}  
+-	Talla: ${tallaCmVal !== '--' ? `${tallaCmVal} cm.` : '--'}
 C. Braquial: ${cBraqStr}
 
 Exámenes de relevancia nutricional:
@@ -8059,7 +8114,7 @@ ${dietoterapiaStr}
 ${customStructureText}
 Plan/observaciones:
 Paciente con buena tolerancia e ingesta.
-Se está cubriendo requerimientos al 100%. 
+${coverageObsText}. 
 Seguimiento nutricional diario.  
 
 _________________
@@ -8084,16 +8139,16 @@ o 1. ${dxMedico}
 o Antecedentes Mórbidos: ${antecedentesMorbidos}
 
 Antropometría: (Evaluación ${dataAntropoStr.toLowerCase()} por nutricionista del servicio)
-o Peso actual: ${pesoFisico} kg
-o Talla: ${tallaMt} mt
-o IMC: ${imcNum > 0 ? imcNum.toFixed(1) : imcVal} kg/m² (${clasifIMC})
+o Peso actual: ${pesoFisico > 0 ? `${pesoFisico} kg` : '--'}
+o Talla: ${tallaMt !== '--' ? `${tallaMt} mt` : '--'}
+o IMC: ${imcNum > 0 ? `${imcNum.toFixed(1)} kg/m² (${clasifIMC})` : (imcVal !== '--' ? `${imcVal} kg/m² (${clasifIMC})` : '--')}
 o C. braquial: ${cbStdLine !== 'No evaluado' ? cbStdLine : (cBraquialVal && cBraquialVal !== '[Completar]' ? `${cBraquialVal} cm` : 'No evaluado')}
 o C. cintura: ${cCintura} cm
 
 ${indicadoresText}
 
 Anamnesis:
-o Síntomas gastrointestinales: Nauseas (${nauseasVal}) Vómitos (${vomitosVal}) Reflujo gastroesofágico (${reflujoVal}) Deposiciones (${deposicionesVal}) Distensión abdominal (${distensionVal}) Gases (${gasesVal}).
+o Síntomas gastrointestinales: Náuseas (${nauseasVal}) Vómitos (${vomitosVal}) Reflujo gastroesofágico (${reflujoVal}) Diarrea (${deposicionesVal}) Distensión abdominal (${distensionVal}) Gases (${gasesVal}).
 o Anamnesis alimentaria: Dentadura (${dentaduraVal}) Alergias/intolerancias alimentarias (${alergiasVal}) Trastorno de deglución (${deglucionVal}) Apetito (${apetitoVal}).
 
 ${tamizajeText}
@@ -8111,12 +8166,13 @@ o Proteínas: ${pTotal.toFixed(1)} gr -> VCT ${pPct} % (${factorProtVal} g/kg)
 o Carbohidratos: ${cTotal.toFixed(1)} gr -> VCT ${cPct} %
 o Lípidos: ${lTotal.toFixed(1)} gr -> VCT ${lPct} %
 
-Aporte actual: ${curKcal} kcal | P: ${curProt} g | CHO: ${curCho} g | LIP: ${curLip} g ${intakeMention}
+Aporte actual: ${curKcal} kcal | P: ${curProt} g | CHO: ${curCho} g | LIP: ${curLip} g${intakeMention}
 
 Dietoterapia actual:
 o ${dietoterapiaStr}
 ${customStructureText}
 Observaciones/Plan/Sugerencias:
+o ${coverageObsText}
 o Monitorización diaria de ingesta y tolerancia enteral/oral
 o Balance hídrico y vigilar tránsito intestinal
 o Ajuste según evolución clínica y metabólica
@@ -8132,19 +8188,19 @@ Hospital Regional de Antofagasta`;
             vgoText = `VALORACIÓN GLOBAL OBJETIVA PEDIÁTRICA
 
 o Fecha de evaluación: ${dateStr}
-o Nombre/Ficha: ${p.nombre || 'Paciente'} | Ficha: ${numFicha}
+o Nombre/Ficha: ${pName} | Ficha: ${numFicha}
 o Edad: ${ageStr} | Sexo: ${sexStr}
 o Diagnóstico Médico: ${dxMedico}
 
 ANTROPOMETRÍA Y CRECIMIENTO:
-o Peso actual: ${pesoFisico} kg | Talla: ${tallaMt} mt
+o Peso actual: ${pesoFisico > 0 ? `${pesoFisico} kg` : '--'} | Talla: ${tallaMt !== '--' ? `${tallaMt} mt` : '--'}
 ${indicadoresText}
 
 ${tamizajeText}
 
 TOLERANCIA Y SÍNTOMAS:
-o Síntomas digestivos: Vómitos (${vomitosVal}), Regurgitaciones (${reflujoVal}), Deposiciones (${deposicionesVal}), Distensión (${distensionVal}).
-o Vía de alimentación: ${dietoterapiaStr}
+o Síntomas digestivos: Vómitos (${vomitosVal}), Regurgitaciones (${reflujoVal}), Diarrea (${deposicionesVal}), Distensión (${distensionVal}).
+o Dietoterapia: ${dietoterapiaStr}
 
 DIAGNÓSTICO NUTRICIONAL:
 o ${diagNutri}
@@ -8155,6 +8211,7 @@ o Requerimiento Proteico: ${pTotal.toFixed(1)} g (${factorProtVal} g/kg/día)
 o Aporte entregado: ${curKcal} kcal | Prot: ${curProt} g | CHO: ${curCho} g | Lípidos: ${curLip} g
 ${customStructureText}
 PLAN Y RECOMENDACIONES:
+o ${coverageObsText}.
 o Mantener esquema de alimentación según indicación médica/nutricional.
 o Control diario de tolerancia digestiva y curva ponderal.
 o Registro estricto de volúmenes administrados en hoja de enfermería / SEDILE.
@@ -8197,7 +8254,7 @@ Hospital Regional de Antofagasta`;
             // Anthropometrics
             const wG = pesoFisico > 0 ? (pesoFisico < 10 ? Math.round(pesoFisico * 1000) : Math.round(pesoFisico)) : 0;
             const pesoKgNeo = pesoFisico > 0 ? (pesoFisico < 10 ? pesoFisico : pesoFisico / 1000) : 0;
-            const tallaNeo = cm > 0 ? cm : (tallaMt !== '--' ? Math.round(parseFloat(tallaMt) * 100) : 0);
+            const tallaNeo = parseFloat(cm) > 0 ? cm : (tallaMt !== '--' ? Math.round(parseFloat(tallaMt) * 100) : 0);
             const pcNeo = parseFloat(document.getElementById('pcefalico')?.value) || 0;
 
             const pnStr = p.pesoNacimiento || p.pn || (wG > 0 ? `${wG} gr` : '--');
@@ -8205,9 +8262,9 @@ Hospital Regional de Antofagasta`;
             const pcnStr = p.pcNacimiento || p.pcn || (pcNeo > 0 ? `${pcNeo} cm` : '--');
 
             // Pittaluga indicators
-            let pittPesoStr = "< Percentil 3";
-            let pittTallaStr = "< Percentil 10";
-            let pittPcStr = "< Percentil 10";
+            let pittPesoStr = "--";
+            let pittTallaStr = "--";
+            let pittPcStr = "--";
             if (semNacer >= 24 && semNacer <= 42 && window.PITTALUGA_DATA) {
                 const wRefs = window.PITTALUGA_DATA.peso ? window.PITTALUGA_DATA.peso[semNacer] : null;
                 if (wRefs && wG > 0) {
@@ -8230,37 +8287,47 @@ Hospital Regional de Antofagasta`;
                 }
             }
 
-            // Diagnóstico Nutricional
+            // Diagnóstico Nutricional dinámico según percentiles reales
             let diagNutriNeo = des && des !== 'Sin diagnóstico ingresado' ? des : '';
             if (!diagNutriNeo) {
                 let premText = semNacer > 0 ? (semNacer < 28 ? `Prematuro extremo ${semNacer} SG` : (semNacer < 32 ? `Prematuro moderado ${semNacer} SG` : (semNacer < 37 ? `Prematuro tardío ${semNacer} SG` : 'Recién nacido de término'))) : 'Neonato';
                 let pesoText = wG > 0 ? (wG < 1000 ? 'con peso extremadamente bajo al nacer <1000 gr' : (wG < 1500 ? 'con muy bajo peso al nacer <1500 gr' : (wG < 2500 ? 'con bajo peso al nacer <2500 gr' : 'con peso adecuado'))) : '';
-                diagNutriNeo = `${premText}${pesoText ? `, ${pesoText}` : ''}. Hoy se encuentra con desnutrición según parámetro P/E y L/E.`;
+                let estadoActualNeo = '';
+                if (pittPesoStr.includes('< Percentil')) {
+                    estadoActualNeo = ' Estado nutricional deficitario según parámetros antropométricos.';
+                } else if (pittPesoStr === 'Percentil 10 - 90') {
+                    estadoActualNeo = ' Estado nutricional adecuado para la edad gestacional según parámetros P/E.';
+                } else if (pittPesoStr.includes('> Percentil 90')) {
+                    estadoActualNeo = ' Peso elevado para la edad gestacional (>p90).';
+                }
+                diagNutriNeo = `${premText}${pesoText ? `, ${pesoText}` : ''}.${estadoActualNeo}`;
             }
 
             // Micronutrientes (Calcio y Fósforo)
             const caKg = 150;
             const fKg = 100;
-            const caTot = pesoKgNeo > 0 ? Math.round(caKg * pesoKgNeo) : 120;
-            const fTot = pesoKgNeo > 0 ? Math.round(fKg * pesoKgNeo) : 87;
+            const caTot = pesoKgNeo > 0 ? Math.round(caKg * pesoKgNeo) : 0;
+            const fTot = pesoKgNeo > 0 ? Math.round(fKg * pesoKgNeo) : 0;
 
-            // Prescripción dietética
-            const volToma = parseFloat(document.getElementById('volumen')?.value) || 0;
+            // Prescripción dietética (corregido ID 'volume' en vez de 'volumen')
+            const volToma = parseFloat(document.getElementById('volume')?.value) || 0;
             const vecesToma = parseInt(document.getElementById('volumeTimes')?.value) || 8;
             const hrsInterval = vecesToma > 0 ? Math.round(24 / vecesToma) : 3;
             const totalVol = volToma > 0 ? (volToma * vecesToma) : (parseFloat(document.getElementById('volumeTotalDisplay')?.innerText) || 0);
             const volKg = pesoKgNeo > 0 && totalVol > 0 ? Math.round(totalVol / pesoKgNeo) : 0;
 
-            let nomPrescrip = formula ? `${formula.name}${document.getElementById('dilution')?.value ? ` ${document.getElementById('dilution').value}%` : ''}` : 'LMF 4% exclusiva';
-            let prescripDietNeo = `${nomPrescrip}  ${volToma > 0 ? `${volToma} cc` : '17 cc'} cada ${hrsInterval} hrs por ${vecesToma} veces al día`;
-            let volTotalNeo = totalVol > 0 ? totalVol : 136;
-            let volTotalNeoKg = volKg > 0 ? volKg : 156;
+            let nomPrescrip = formula ? `${formula.name}${formula.type === 'p' && document.getElementById('dilution')?.value ? ` ${document.getElementById('dilution').value}%` : ''}` : 'Según indicación clínica';
+            let prescripDietNeo = volToma > 0
+                ? `${nomPrescrip} ${volToma} cc cada ${hrsInterval} hrs por ${vecesToma} veces al día`
+                : `${nomPrescrip} (volumen pendiente de definir)`;
+            let volTotalNeo = totalVol > 0 ? `${totalVol} cc` : '--';
+            let volTotalNeoKg = volKg > 0 ? `${volKg} cc/kg/día` : '--';
 
             const fnDisplay = semNacer > 0 ? `${fNacStr} (${semNacer} Sem${diasNacer > 0 ? ` + ${diasNacer} d` : ''})` : fNacStr;
 
             vgoText = `EVALUACIÓN NUTRICIONAL
 
-Nombre: ${p.nombre || 'Sin nombre ingresado'}                               Ficha: ${numFicha}
+Nombre: ${pName}                               Ficha: ${numFicha}
 FN: ${fnDisplay}                                 FNC:  ${fncStr}  
 EC: ${ecStr}                     EGC: ${egcStr}                                                          
                                                      
@@ -8269,9 +8336,9 @@ Dg Médico: ${dxMedico}
 Anamnesis: ${anam.anamnesisGeneral || ''}
 
 Datos Antropométricos:
-Peso: ${wG > 0 ? `${wG} gr` : `${pesoFisico} kg`}                                PN: ${pnStr.includes('gr') ? pnStr : `${pnStr} gr`}
-Talla: ${tallaNeo > 0 ? `${tallaNeo} cm` : `${tallaMt} mt`}                                 TN: ${tnStr.includes('cm') ? tnStr : `${tnStr} cm`}
-Pc: ${pcNeo > 0 ? `${pcNeo} cm` : '--'}                                     PcN: ${pcnStr.includes('cm') ? pcnStr : `${pcnStr} cm`}
+Peso: ${wG > 0 ? `${wG} gr` : (pesoFisico > 0 ? `${pesoFisico} kg` : '--')}                                PN: ${pnStr !== '--' && !String(pnStr).includes('gr') ? `${pnStr} gr` : pnStr}
+Talla: ${tallaNeo > 0 ? `${tallaNeo} cm` : (tallaMt !== '--' ? `${tallaMt} mt` : '--')}                                 TN: ${tnStr !== '--' && !String(tnStr).includes('cm') ? `${tnStr} cm` : tnStr}
+Pc: ${pcNeo > 0 ? `${pcNeo} cm` : '--'}                                     PcN: ${pcnStr !== '--' && !String(pcnStr).includes('cm') ? `${pcnStr} cm` : pcnStr}
  
 Indicadores:
 Según curvas Alarcon-Pittaluga
@@ -8287,34 +8354,35 @@ Calorías:    ${Math.round(goal)} kcals      (${factorKcalVal} kcal/kg/día)
 Proteínas:      ${pTotal.toFixed(1)} gr/día    (${factorProtVal} gr/kg/día)                   ${pPct}% VCT
 Cho:             ${cTotal.toFixed(1)} gr/día                                               ${cPct}% VCT
 Lípidos:          ${lTotal.toFixed(1)} gr/día                                               ${lPct}% VCT
-Calcio:        ${caTot} mg/día (${caKg} mg/kg/día)
-Fósforo:        ${fTot} mg/día (${fKg} mg/kg/día)
+Calcio:        ${caTot > 0 ? `${caTot} mg/día (${caKg} mg/kg/día)` : '--'}
+Fósforo:        ${fTot > 0 ? `${fTot} mg/día (${fKg} mg/kg/día)` : '--'}
 
 Sugerencia Prescripción Dietética:  
 ${prescripDietNeo}
-Volumen total: ${volTotalNeo} cc (${volTotalNeoKg} cc/kg/día)
+Volumen total: ${volTotalNeo} (${volTotalNeoKg})
 
 Observaciones:
 ${customStructureText || ''}
-  - Nutricionista UPC Neonatal`;
+${userName} - Nutricionista UPC Neonatal`;
 
         } else {
             // 4. Evolución Nutricional Rápida ('quick_evo')
             vgoText = `EVOLUCIÓN NUTRICIONAL
 
-Fecha: ${dateStr} | Ficha: ${numFicha} | Paciente: ${p.nombre || 'Adulto'} (${sexStr}, ${ageStr})
+Fecha: ${dateStr} | Ficha: ${numFicha} | Paciente: ${pName} (${sexStr}, ${ageStr})
 Diagnóstico Nutricional: ${diagNutri}
 
 ANTROPOMETRÍA:
-o Peso: ${pesoFisico} kg | Talla: ${tallaMt} mt | IMC: ${imcNum > 0 ? imcNum.toFixed(1) : imcVal} kg/m² (${clasifIMC})
+o Peso: ${pesoFisico > 0 ? `${pesoFisico} kg` : '--'} | Talla: ${tallaMt !== '--' ? `${tallaMt} mt` : '--'} | IMC: ${imcNum > 0 ? `${imcNum.toFixed(1)} kg/m² (${clasifIMC})` : (imcVal !== '--' ? `${imcVal} kg/m² (${clasifIMC})` : '--')}
 o Tamizaje Nutricional: ${nrs.score || 0} pts (${nrs.score >= 3 ? 'En Riesgo' : 'Sin Riesgo'})
 
 METAS Y RÉGIMEN ACTUAL:
 o Requerimientos: ${Math.round(goal)} kcal (${factorKcalVal} kcal/kg) | Prot: ${pTotal.toFixed(1)} g (${factorProtVal} g/kg)
 o Régimen/Fórmula: ${dietoterapiaStr}
-o Aporte: ${curKcal} kcal | P: ${curProt} g | CHO: ${curCho} g | L: ${curLip} g
+o Aporte: ${curKcal} kcal | P: ${curProt} g | CHO: ${curCho} g | L: ${curLip} g${intakeMention}
 ${customStructureText}
 PLAN:
+o ${coverageObsText}.
 o Tolerando indicación nutricional actual.
 o Continuar según evolución clínica y monitoreo de ingesta.
 
