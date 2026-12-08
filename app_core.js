@@ -1211,6 +1211,7 @@ function initCompactLayout() {
                 if (metadata) {
                     metadata.imc = imcVal;
                     metadata.talla_cm = tallaCm;
+                    metadata._last_saved_at = new Date().toISOString();
                 }
 
                 const data = {
@@ -1241,6 +1242,11 @@ function initCompactLayout() {
                     }
                 }
 
+                if (!error) {
+                    AppState.patient.metadata = metadata;
+                    AppState.patient._loadedSavedAt = metadata._last_saved_at;
+                }
+
                 // Update local_ward_patients cache immediately so ward cards reflect the patient
                 try {
                     let localWard = JSON.parse(localStorage.getItem('local_ward_patients') || '[]');
@@ -1260,7 +1266,8 @@ function initCompactLayout() {
                         cama,
                         tmt: tmt || 0,
                         estado_sala: data.estado_sala,
-                        metadata
+                        metadata,
+                        _localUpdatedAt: Date.now()
                     };
                     if (wIdx >= 0) {
                         localWard[wIdx] = {
@@ -2384,14 +2391,59 @@ function initEvolutionLogic() {
 
 window.loadPatient = async (id) => {
     let data = null;
-    try {
-        const localCache = JSON.parse(localStorage.getItem('local_ward_patients') || '[]');
-        data = localCache.find(p => p.id === id || p.cama === id || p.nombre === id);
-    } catch(e) {}
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(id || ''));
 
-    if (!data && supabaseClient) {
-        const { data: dbData } = await supabaseClient.from('pacientes').select('*').eq('id', id).single();
-        if (dbData) data = dbData;
+    // 1. CLOUD-FIRST: Always pull the freshest version from Supabase when online so multi-device edits (mobile <-> PC) never stay stale
+    if (isUuid && typeof supabaseClient !== 'undefined' && supabaseClient) {
+        try {
+            const { data: dbData, error } = await supabaseClient
+                .from('pacientes')
+                .select('*')
+                .eq('id', id)
+                .maybeSingle();
+            if (!error && dbData) {
+                data = dbData;
+                // Keep local cache synchronized with the fresh cloud record
+                try {
+                    let localCache = JSON.parse(localStorage.getItem('local_ward_patients') || '[]');
+                    const idx = localCache.findIndex(p => p && String(p.id) === String(dbData.id));
+                    if (idx >= 0) {
+                        localCache[idx] = dbData;
+                    } else if (dbData.estado_sala !== 'eliminado' && dbData.estado_sala !== 'de_alta') {
+                        localCache.push(dbData);
+                    }
+                    localStorage.setItem('local_ward_patients', JSON.stringify(localCache));
+                } catch(cacheErr) {}
+            }
+        } catch(netErr) {
+            console.warn("loadPatient: fallo lectura nube, usando caché local:", netErr);
+        }
+    }
+
+    // 2. Fallback to local cache (offline, unsynced pat_... drafts, or lookup by bed/name)
+    if (!data) {
+        try {
+            const localCache = JSON.parse(localStorage.getItem('local_ward_patients') || '[]');
+            const cached = localCache.find(p => p && (p.id === id || p.cama === id || p.nombre === id));
+            if (cached) {
+                // If cached item actually has a real UUID and we haven't queried Supabase yet, fetch fresh cloud version
+                const cachedUuid = cached.id && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(cached.id));
+                if (cachedUuid && !isUuid && typeof supabaseClient !== 'undefined' && supabaseClient) {
+                    try {
+                        const { data: dbFresh, error } = await supabaseClient
+                            .from('pacientes')
+                            .select('*')
+                            .eq('id', cached.id)
+                            .maybeSingle();
+                        data = (!error && dbFresh) ? dbFresh : cached;
+                    } catch(e) {
+                        data = cached;
+                    }
+                } else {
+                    data = cached;
+                }
+            }
+        } catch(e) {}
     }
 
     if (data) {
@@ -2402,6 +2454,8 @@ window.loadPatient = async (id) => {
         AppState.patient.id = data.id;
         AppState.patient.ia_report = data.ia_report || null;
         AppState.patient.metadata = JSON.parse(JSON.stringify(data.metadata || {}));
+        AppState.patient._loadedSavedAt = data.metadata?._last_saved_at || data.created_at || null;
+        AppState.patient._lastPromptedCloudAt = null;
 
         const activeLocFallback = (() => {
             try { return JSON.parse(localStorage.getItem('activeLocation') || 'null'); } catch(e) { return null; }
@@ -7419,10 +7473,13 @@ Hospital Regional de Antofagasta`;
         // Auto-mark patient as having VI completed
         if (AppState.patient) {
             AppState.patient.metadata = AppState.patient.metadata || {};
+            const viNowIso = new Date().toISOString();
             AppState.patient.metadata.has_vi = true;
             AppState.patient.metadata.evaluado = true;
-            AppState.patient.metadata.fecha_vi = new Date().toISOString();
-            AppState.patient.metadata.fecha_evaluacion = new Date().toISOString();
+            AppState.patient.metadata.fecha_vi = viNowIso;
+            AppState.patient.metadata.fecha_evaluacion = viNowIso;
+            AppState.patient.metadata._last_saved_at = viNowIso;
+            AppState.patient._loadedSavedAt = viNowIso;
             AppState.patient.evaluado = true;
             if (typeof window.savePatientToLocalStorage === 'function') {
                 window.savePatientToLocalStorage(AppState.patient);
@@ -8148,10 +8205,13 @@ ${cargoFirma} - Unidad de Nutrición HRA`;
         // Auto-mark patient as having VGO completed (and reset 7-day timer)
         if (AppState.patient) {
             AppState.patient.metadata = AppState.patient.metadata || {};
+            const vgoNowIso = new Date().toISOString();
             AppState.patient.metadata.has_vgo = true;
             AppState.patient.metadata.evaluado = true;
-            AppState.patient.metadata.fecha_vgo = new Date().toISOString();
-            AppState.patient.metadata.fecha_evaluacion = new Date().toISOString();
+            AppState.patient.metadata.fecha_vgo = vgoNowIso;
+            AppState.patient.metadata.fecha_evaluacion = vgoNowIso;
+            AppState.patient.metadata._last_saved_at = vgoNowIso;
+            AppState.patient._loadedSavedAt = vgoNowIso;
             AppState.patient.evaluado = true;
             if (typeof window.savePatientToLocalStorage === 'function') {
                 window.savePatientToLocalStorage(AppState.patient);
@@ -10477,6 +10537,7 @@ window.applyCensusChanges = async function() {
 
     // 2. Update local storage cache INSTANTLY
     const nowIso = new Date().toISOString();
+    const nowMs = Date.now();
 
     // 2a. First, move displaced patients to trash (30 days purge)
     pending.forEach(change => {
@@ -10488,6 +10549,8 @@ window.applyCensusChanges = async function() {
                 oldPat.estado_sala = 'eliminado';
                 oldPat.metadata = oldPat.metadata || {};
                 oldPat.metadata.deleted_at = nowIso;
+                oldPat.metadata._last_saved_at = nowIso;
+                oldPat._localUpdatedAt = nowMs;
             }
         }
     });
@@ -10504,6 +10567,8 @@ window.applyCensusChanges = async function() {
                 if (change.patologia_dm !== undefined) pat.metadata.patologia_dm = change.patologia_dm;
                 if (change.observaciones) pat.metadata.observaciones_generales = change.observaciones;
                 if (change.edad) pat.edad = change.edad;
+                pat.metadata._last_saved_at = nowIso;
+                pat._localUpdatedAt = nowMs;
             }
         }
     });
@@ -10519,6 +10584,8 @@ window.applyCensusChanges = async function() {
                 if (change.patologia_dm !== undefined) pat.metadata.patologia_dm = change.patologia_dm;
                 if (change.observaciones) pat.metadata.observaciones_generales = change.observaciones;
                 if (change.edad) pat.edad = change.edad;
+                pat.metadata._last_saved_at = nowIso;
+                pat._localUpdatedAt = nowMs;
             }
         }
     });
@@ -10542,12 +10609,14 @@ window.applyCensusChanges = async function() {
                 ia_report: null,
                 created_at: nowIso,
                 user_id: currentUserId || null,
+                _localUpdatedAt: nowMs,
                 metadata: {
                     patient_type: activeLoc.patientType || 'adult',
                     num_ficha: change.num_ficha || '',
                     regimen: change.regimen || '',
                     patologia_dm: !!change.patologia_dm,
                     observaciones_generales: change.observaciones || '',
+                    _last_saved_at: nowIso,
                     location: {
                         floor: activeLoc.floor,
                         serviceId: activeLoc.serviceId,
@@ -11050,11 +11119,14 @@ window.quickUpdatePatientField = async function(id, field, value) {
     let updatedMetadata = {};
 
     // 1. Update local storage cache first
+    const quickSaveIso = new Date().toISOString();
     try {
         let localCache = JSON.parse(localStorage.getItem('local_ward_patients') || '[]');
         const locPat = localCache.find(p => p.id === id || p.cama === id);
         if (locPat) {
             locPat.metadata = locPat.metadata || {};
+            locPat.metadata._last_saved_at = quickSaveIso;
+            locPat._localUpdatedAt = Date.now();
             if (field === 'nombre') locPat.nombre = value;
             else if (field === 'diagnostico') locPat.diagnostico = value;
             else if (field === 'edad') locPat.edad = value ? parseInt(value) : 0;
@@ -11094,7 +11166,8 @@ window.quickUpdatePatientField = async function(id, field, value) {
     if (supabaseClient) {
         const { data: p } = await supabaseClient.from('pacientes').select('metadata, peso_kg, estatura_m, edad').eq('id', id).single();
         if (p) {
-            updatedMetadata = { ...(p.metadata || {}) };
+            updatedMetadata = { ...(p.metadata || {}), _last_saved_at: quickSaveIso };
+            updateObj.metadata = updatedMetadata;
             if (field === 'nombre') updateObj.nombre = value;
             else if (field === 'diagnostico') updateObj.diagnostico = value;
             else if (field === 'edad') updateObj.edad = value ? parseInt(value) : 0;
@@ -11152,6 +11225,9 @@ window.quickUpdatePatientField = async function(id, field, value) {
             }
 
             await supabaseClient.from('pacientes').update(updateObj).eq('id', id);
+            if (AppState.patient && String(AppState.patient.id) === String(id)) {
+                AppState.patient._loadedSavedAt = quickSaveIso;
+            }
         }
     }
 
@@ -11885,9 +11961,15 @@ window.togglePatientEvalStatus = async function(patientId, evalType, event) {
     }
 
     // 2. Update local cache
+    const evalSaveIso = new Date().toISOString();
+    p.metadata = p.metadata || {};
+    p.metadata._last_saved_at = evalSaveIso;
+    p.metadata.evaluado = !!p.evaluado;
+    p._localUpdatedAt = Date.now();
+
     const cacheIdx = localCache.findIndex(x => String(x.id) === String(patientId));
     if (cacheIdx >= 0) {
-        localCache[cacheIdx] = { ...localCache[cacheIdx], ...p, metadata: p.metadata, evaluado: p.evaluado };
+        localCache[cacheIdx] = { ...localCache[cacheIdx], ...p, metadata: p.metadata, evaluado: p.evaluado, _localUpdatedAt: p._localUpdatedAt };
     } else {
         localCache.push(p);
     }
@@ -11896,21 +11978,21 @@ window.togglePatientEvalStatus = async function(patientId, evalType, event) {
     if (AppState.patient && String(AppState.patient.id) === String(patientId)) {
         AppState.patient.metadata = p.metadata;
         AppState.patient.evaluado = p.evaluado;
+        AppState.patient._loadedSavedAt = evalSaveIso;
     }
 
-    // 3. Sync to Supabase in background asynchronously (fire-and-forget, non-blocking)
+    // 3. Sync to Supabase in background and refresh grid once confirmed
     if (typeof supabaseClient !== 'undefined' && supabaseClient && !String(patientId).startsWith('pat_')) {
-        p.metadata = p.metadata || {};
-        p.metadata.evaluado = !!p.evaluado;
         supabaseClient.from('pacientes').update({
             metadata: p.metadata
-        }).eq('id', patientId).then(() => {}).catch(e => {
+        }).eq('id', patientId).then(() => {
+            if (typeof window.renderWardBedsGrid === 'function') {
+                window.renderWardBedsGrid(true);
+            }
+        }).catch(e => {
             console.warn("Error updating eval status in Supabase:", e);
         });
-    }
-
-    // 4. Update view silently in background so the table never blanks or closes
-    if (typeof window.renderWardBedsGrid === 'function') {
+    } else if (typeof window.renderWardBedsGrid === 'function') {
         window.renderWardBedsGrid(true);
     }
 };
@@ -11979,12 +12061,18 @@ window.renderWardBedsGrid = async function(silent = false) {
             }
         }
 
-        // Merge local storage cache patients safely
+        // CLOUD-FIRST Merge: Supabase is always the source of truth when connected!
+        // Local cache only takes precedence for brand-new optimistic edits (< 10s old) still syncing in background, or when offline.
         try {
             const localCache = JSON.parse(localStorage.getItem('local_ward_patients') || '[]');
+            const nowMs = Date.now();
+            const GRACE_MS = 10000;
+
             localCache.forEach(lp => {
                 if (!lp || lp.estado_sala === 'de_alta' || lp.estado_sala === 'eliminado') return;
-                
+                const isRecentLocalWrite = lp._localUpdatedAt && (nowMs - lp._localUpdatedAt) < GRACE_MS;
+                const isLocalDraft = lp.id && String(lp.id).startsWith('pat_');
+
                 const idx = activePatients.findIndex(ap => {
                     if (ap.id === lp.id) return true;
                     if (ap.cama && lp.cama && ap.cama.trim().toUpperCase() === lp.cama.trim().toUpperCase()) {
@@ -11995,22 +12083,30 @@ window.renderWardBedsGrid = async function(silent = false) {
                     }
                     return false;
                 });
+
                 if (idx >= 0) {
-                    const realDbId = activePatients[idx].id;
-                    activePatients[idx] = {
-                        ...activePatients[idx],
-                        ...lp,
-                        id: (realDbId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(realDbId)) ? realDbId : (lp.id || realDbId),
-                        metadata: {
-                            ...(activePatients[idx].metadata || {}),
-                            ...(lp.metadata || {})
-                        }
-                    };
-                } else if (!isDbConnected || (lp.id && lp.id.startsWith('pat_'))) {
-                    // Only add local cache items if DB is offline OR if they are unsynced local drafts (pat_...)
+                    if (!isDbConnected || isRecentLocalWrite) {
+                        const realDbId = activePatients[idx].id;
+                        activePatients[idx] = {
+                            ...activePatients[idx],
+                            ...lp,
+                            id: (realDbId && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(realDbId)) ? realDbId : (lp.id || realDbId),
+                            metadata: {
+                                ...(activePatients[idx].metadata || {}),
+                                ...(lp.metadata || {})
+                            }
+                        };
+                    }
+                    // Otherwise (connected & not a <10s optimistic write): KEEP Supabase's fresher cloud record!
+                } else if (!isDbConnected || (isLocalDraft && isRecentLocalWrite)) {
                     activePatients.push(lp);
                 }
             });
+
+            // Persist the fresh cloud-authoritative list back to localStorage so this device stays 100% up-to-date
+            if (isDbConnected) {
+                localStorage.setItem('local_ward_patients', JSON.stringify(activePatients));
+            }
         } catch(e) {
             console.error("Error merging local ward patients:", e);
         }
@@ -13344,6 +13440,68 @@ window.renderRTHMinerals = (rthObj, vol) => {
         `;
     }).join('');
 };
+
+// Multi-device cloud sync when switching back to this tab/device (Mobile <-> PC)
+let _lastCloudFocusSync = 0;
+let _isCheckingCloudSync = false;
+
+window.syncFromCloudOnFocus = async () => {
+    const now = Date.now();
+    if (_isCheckingCloudSync || (now - _lastCloudFocusSync) < 4000) return;
+    if (!AppState?.user?.id || typeof supabaseClient === 'undefined' || !supabaseClient) return;
+
+    _lastCloudFocusSync = now;
+    _isCheckingCloudSync = true;
+    try {
+        const wardView = document.getElementById('view-ward');
+        const isWardOpen = wardView && (wardView.classList.contains('active-view') || wardView.style.display === 'block');
+
+        if (isWardOpen && typeof window.renderWardBedsGrid === 'function') {
+            await window.renderWardBedsGrid(true);
+            return;
+        }
+
+        // If a patient ficha is open, check if another device (mobile or colleague) saved a newer version
+        const pid = AppState.patient?.id;
+        const isUuid = pid && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(String(pid));
+        if (isUuid) {
+            const { data: dbP, error } = await supabaseClient
+                .from('pacientes')
+                .select('nombre, metadata')
+                .eq('id', pid)
+                .maybeSingle();
+
+            if (!error && dbP) {
+                const cloudSavedAt = dbP.metadata?._last_saved_at;
+                const localLoadedAt = AppState.patient._loadedSavedAt;
+                if (cloudSavedAt && (!localLoadedAt || new Date(cloudSavedAt).getTime() > new Date(localLoadedAt).getTime())) {
+                    if (AppState.patient._lastPromptedCloudAt !== cloudSavedAt) {
+                        AppState.patient._lastPromptedCloudAt = cloudSavedAt;
+                        const reload = confirm(`☁️ La ficha de "${dbP.nombre || 'este paciente'}" fue actualizada recientemente desde otro dispositivo (celular o colega).\n\n¿Deseas cargar los últimos datos guardados ahora para no sobrescribirlos?`);
+                        if (reload && typeof window.loadPatient === 'function') {
+                            await window.loadPatient(pid);
+                            showToast("☁️ Ficha actualizada con los últimos cambios de la nube.");
+                        }
+                    }
+                }
+            }
+        }
+    } catch (err) {
+        console.warn("syncFromCloudOnFocus warning:", err);
+    } finally {
+        _isCheckingCloudSync = false;
+    }
+};
+
+document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'visible') {
+        window.syncFromCloudOnFocus();
+    }
+});
+
+window.addEventListener('focus', () => {
+    window.syncFromCloudOnFocus();
+});
 
 // Automatic Global Initialization
 if (document.readyState === 'loading') {
