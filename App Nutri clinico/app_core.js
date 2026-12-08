@@ -2462,7 +2462,7 @@ window.loadPatient = async (id) => {
         const activeLocFallback = (() => {
             try { return JSON.parse(localStorage.getItem('activeLocation') || 'null'); } catch(e) { return null; }
         })();
-        const pType = (data.metadata && data.metadata.patient_type) || activeLocFallback?.patientType || 'adult';
+        const pType = (data.metadata && data.metadata.patient_type) || activeLocFallback?.type || activeLocFallback?.patientType || 'adult';
         AppState.patient.type = pType;
         if (pType === 'adult') {
             const el = document.getElementById('ptAdult');
@@ -2576,17 +2576,35 @@ window.loadPatient = async (id) => {
 
         // Restore Screening (NRS 2002 & STRONGkids)
         if (data.metadata && data.metadata.nrs2002) {
-            AppState.patient.nrs2002 = JSON.parse(JSON.stringify(data.metadata.nrs2002));
-            if (AppState.patient.nrs2002.initialAnswers) {
-                Object.entries(AppState.patient.nrs2002.initialAnswers).forEach(([qId, val]) => {
+            const savedNrs = JSON.parse(JSON.stringify(data.metadata.nrs2002));
+            AppState.patient.nrs2002 = savedNrs;
+            const statusSel = document.getElementById('nrsNutritionalStatus');
+            const sevSel = document.getElementById('nrsDiseaseSeverity');
+            if (statusSel && savedNrs.statusScore !== undefined && savedNrs.statusScore !== null) {
+                statusSel.value = String(savedNrs.statusScore);
+            }
+            if (sevSel && savedNrs.severityScore !== undefined && savedNrs.severityScore !== null) {
+                sevSel.value = String(savedNrs.severityScore);
+            }
+            if (savedNrs.initialAnswers) {
+                Object.entries(savedNrs.initialAnswers).forEach(([qId, val]) => {
                     if (typeof window.setNrsInitialState === 'function') window.setNrsInitialState(qId, val);
                 });
             }
             if (typeof window.calculateNRS2002 === 'function') window.calculateNRS2002();
         }
         if (data.metadata && data.metadata.strongkids) {
-            AppState.patient.strongkids = JSON.parse(JSON.stringify(data.metadata.strongkids));
-            if (typeof window.calculateStrongKids === 'function') window.calculateStrongKids();
+            const savedSk = JSON.parse(JSON.stringify(data.metadata.strongkids));
+            AppState.patient.strongkids = savedSk;
+            if (savedSk.answers) {
+                Object.entries(savedSk.answers).forEach(([qId, val]) => {
+                    if (typeof window.setSkState === 'function') {
+                        window.setSkState(qId, val, qId === 'q1' ? 2 : 1);
+                    }
+                });
+            } else if (typeof window.calculateStrongKids === 'function') {
+                window.calculateStrongKids();
+            }
         }
 
         // Restore stress factor before running calculations
@@ -2954,7 +2972,7 @@ function calculateRequirements() {
             const elSCT = document.getElementById('valSCT');
             if (elSCT && p.estatura > 0) {
                 const sctVal = Math.sqrt((p.peso * (p.estatura * 100)) / 3600);
-                elSCT.innerText = sctVal.toFixed(2) + ' mÂ²';
+                elSCT.innerText = sctVal.toFixed(2) + ' m²';
             }
 
             // IPT Classification Logic V3.22
@@ -3148,15 +3166,15 @@ function calculateRequirements() {
                 else bmr = 9.082 * w + 658.5;
             }
         }
-        // Valencia (América Latina)
+        // Valencia (2007 - América Latina)
         else if (method === 'valencia') {
             if (sexo === 'm') {
                 if (p.edad < 30) bmr = (13.37 * w) + 747;
-                else if (p.edad < 60) bmr = (11.02 * w) + 679;
-                else bmr = (10.92 * w) + 510;
+                else if (p.edad < 60) bmr = (13.08 * w) + 693;
+                else bmr = (14.21 * w) + 429;
             } else {
                 if (p.edad < 30) bmr = (11.02 * w) + 679;
-                else if (p.edad < 60) bmr = (10.92 * w) + 510;
+                else if (p.edad < 60) bmr = (10.92 * w) + 677;
                 else bmr = (10.98 * w) + 520;
             }
         }
@@ -3190,8 +3208,8 @@ function calculateRequirements() {
         const scqPercent = parseFloat(document.getElementById('scqPercent')?.value) || 0;
         let finalTMT = bmr * p.actividad * p.estres;
         let eqName = "(TMB";
-        if (p.actividad !== 1.0) eqName += " Ã— FA";
-        if (p.estres !== 1.0) eqName += " Ã— FE";
+        if (p.actividad !== 1.0) eqName += " × FA";
+        if (p.estres !== 1.0) eqName += " × FE";
         eqName += ")";
 
         if (isQuemado && scqPercent > 0) {
@@ -5981,6 +5999,29 @@ async function resetPatientForm(skipConfirm = false, silent = false) {
     const anthDate = document.getElementById('valAnthDate');
     if (anthDate) anthDate.innerText = 'Última act: --';
 
+    // Reset Anamnesis toggles, NRS 2002, and STRONGkids so previous patient's state never leaks
+    AppState.patient.anamnesis = {};
+    AppState.patient.nrs2002 = { initialAnswers: { nrsQ1: 'No', nrsQ2: 'No', nrsQ3: 'No', nrsQ4: 'No' }, statusScore: 0, severityScore: 0, score: 0 };
+    AppState.patient.strongkids = { answers: { q1: 'No', q2: 'No', q3: 'No', q4: 'No' }, score: 0 };
+    const defaultAnam = {
+        sintomaNauseas: 'No', sintomaVomitos: 'No', sintomaReflujo: 'No',
+        sintomaDeposiciones: 'No', sintomaDistension: 'No', sintomaGases: 'No',
+        anamnesisDentadura: 'Sí', anamnesisAlergias: 'No', anamnesisDeglucion: 'No', anamnesisApetito: 'Sí'
+    };
+    Object.entries(defaultAnam).forEach(([id, val]) => {
+        if (typeof window.setToggleState === 'function') window.setToggleState(id, val);
+    });
+    const nrsStatSel = document.getElementById('nrsNutritionalStatus');
+    const nrsSevSel = document.getElementById('nrsDiseaseSeverity');
+    if (nrsStatSel) nrsStatSel.value = '0';
+    if (nrsSevSel) nrsSevSel.value = '0';
+    ['nrsQ1', 'nrsQ2', 'nrsQ3', 'nrsQ4'].forEach(qId => {
+        if (typeof window.setNrsInitialState === 'function') window.setNrsInitialState(qId, 'No');
+    });
+    ['q1', 'q2', 'q3', 'q4'].forEach(qId => {
+        if (typeof window.setSkState === 'function') window.setSkState(qId, 'No', qId === 'q1' ? 2 : 1);
+    });
+
     const noteContainer = document.getElementById('clinicalNoteContainer');
     if (noteContainer) {
         noteContainer.style.display = 'none';
@@ -6012,13 +6053,16 @@ async function resetPatientForm(skipConfirm = false, silent = false) {
 
 function calcHydration() {
     const p = AppState.patient;
-    const vol = window.getEffectiveSimulationVolume();
-    const dil = (parseFloat(document.getElementById('dilution')?.value) || 100) / 100;
-    let realVol = vol * dil; // Effective volume from formula
+    const rawVol = window.getEffectiveSimulationVolume();
+    const fId = document.getElementById('formulaSelect')?.value;
+    const formula = AppState.formulas?.find(f => f.id === fId);
+    // Real liquid volume from formula: botellines multiply units * volUnit; liquid/powder use total ml administered
+    let realVol = (formula && formula.isBotellin) ? (rawVol * (formula.volUnit || 200)) : rawVol;
 
-    // NEW V3.60: Add Oral Water and IV Volume to Real Volume
+    // Add Oral Water and IV Volume (only when an IV fluid type is selected, not 'none')
     const oralWater = parseFloat(document.getElementById('oralWater')?.value) || 0;
-    const ivVol = parseFloat(document.getElementById('ivVolume')?.value) || 0;
+    const ivTypeVal = document.getElementById('ivType')?.value;
+    const ivVol = (ivTypeVal && ivTypeVal !== 'none') ? (parseFloat(document.getElementById('ivVolume')?.value) || 0) : 0;
 
     realVol += oralWater + ivVol;
 
@@ -6680,7 +6724,7 @@ function initAssessmentLogic() {
 
         // Reset state if no data
         if (targetDenominator <= 0 || currentKcal < 0) {
-            badge.innerText = '--% ADECUACIÃ“N';
+            badge.innerText = '--% ADECUACIÓN';
             badge.style.color = '#888';
             badge.style.background = '#eee';
             badge.style.borderColor = '#ddd';
@@ -6784,8 +6828,8 @@ function initAssessmentLogic() {
         if (el) el.addEventListener('input', runSimulation);
     });
 
-    // NEW V3.16: CHUMLEA Estimation (Pediatrics/Adults)
-    const chumleaInputs = ['altrodilla', 'edad', 'sexo'];
+    // NEW V3.16: CHUMLEA / ROSS Estimation (Pediatrics/Adults) - react to all anthropometric inputs
+    const chumleaInputs = ['altrodilla', 'cbraquial', 'ptricipital', 'cpantorrilla', 'edad', 'sexo'];
     chumleaInputs.forEach(id => {
         const el = document.getElementById(id);
         if (el) el.addEventListener('input', calcChumleaWeight);
@@ -6803,8 +6847,9 @@ function initAssessmentLogic() {
 
 function calcChumleaWeight() {
     const p = AppState.patient || {};
-    const atr = parseFloat(document.getElementById('altrodilla')?.value) || 0;
-    const age = parseFloat(document.getElementById('edad')?.value) || 0;
+    const parseNum = (id) => parseFloat(String(document.getElementById(id)?.value || '').replace(',', '.')) || 0;
+    const atr = parseNum('altrodilla');
+    const age = parseNum('edad');
     const sex = document.getElementById('sexo')?.value;
     const method = document.getElementById('altrodillaMethodSelect')?.value || 'ross';
 
@@ -6845,7 +6890,7 @@ function calcChumleaWeight() {
 
             if (method === 'ross') {
                 // Ross Weight Formula (2-variable)
-                const cb = parseFloat(document.getElementById('cbraquial')?.value) || 30; // Default Mid-arm circumference
+                const cb = parseNum('cbraquial') || 30; // Default Mid-arm circumference
                 if (sex === 'f') {
                     if (age >= 60) {
                         weight = (1.09 * atr) + (2.68 * cb) - 65.51;
@@ -6860,10 +6905,10 @@ function calcChumleaWeight() {
                     }
                 }
             } else {
-                // Chumlea Weight Formula (4-variable using standard clinical defaults or inputs)
-                const cb = parseFloat(document.getElementById('cbraquial')?.value) || 30;
-                const pt = parseFloat(document.getElementById('ptricipital')?.value) || 15; // default PT
-                const cp = parseFloat(document.getElementById('cpantorrilla')?.value) || 30; // default CP
+                // Chumlea Weight Formula (4-variable using inputs or standard clinical defaults)
+                const cb = parseNum('cbraquial') || 30;
+                const pt = parseNum('ptricipital') || 15; // default PT
+                const cp = parseNum('cpantorrilla') || 30; // default CP
                 if (sex === 'f') {
                     weight = (1.27 * atr) + (0.87 * cb) + (0.41 * pt) + (0.11 * cp) - 43.1;
                 } else {
@@ -6893,9 +6938,9 @@ function calcChumleaWeight() {
  */
 function updateAnthropometry() {
     const p = AppState.patient || {};
-    const cb = parseFloat(document.getElementById('cbraquial')?.value) || 0;
-    const pt = parseFloat(document.getElementById('ptricipital')?.value) || 0;
-    const age = parseFloat(document.getElementById('edad')?.value) || 0;
+    const cb = parseFloat(String(document.getElementById('cbraquial')?.value || '').replace(',', '.')) || 0;
+    const pt = parseFloat(String(document.getElementById('ptricipital')?.value || '').replace(',', '.')) || 0;
+    const age = parseFloat(String(document.getElementById('edad')?.value || '').replace(',', '.')) || 0;
     const sex = document.getElementById('sexo')?.value;
     const sel = document.getElementById('frisanchoMethodSelect');
     if (sel) {
@@ -8591,8 +8636,14 @@ function calcTMB_OMS() {
     const sexo = document.getElementById('sexo').value;
     const age = p.edad || parseFloat(document.getElementById('edad').value) || 0;
     const inputPeso = document.getElementById('peso');
-    const weight = parseFloat(inputPeso ? inputPeso.value : 0) || p.peso_calculo || p.peso || 0;
-    const height = p.estatura || parseFloat(document.getElementById('estatura').value) || 0;
+    const parsedPesoTmb = parseFloat(String(inputPeso ? inputPeso.value : '').replace(',', '.'));
+    const weight = (!isNaN(parsedPesoTmb) && parsedPesoTmb > 0) ? parsedPesoTmb : (p.peso_calculo || p.peso || 0);
+    const rawEstStr = document.getElementById('estatura')?.value || '';
+    const parsedHeightInfo = (typeof window.parseSmartHeight === 'function')
+        ? window.parseSmartHeight(rawEstStr)
+        : { meters: parseFloat(String(rawEstStr).replace(',', '.')) || 0, cm: 0 };
+    const height = parsedHeightInfo.meters > 0 ? parsedHeightInfo.meters : (p.estatura || 0);
+    const heightCm = height > 3 ? height : height * 100;
 
     if (age <= 0 || weight <= 0) return;
 
@@ -8672,22 +8723,22 @@ function calcTMB_OMS() {
             else tmb = 9.082 * weight + 658.5;
         }
     } else if (method === 'valencia') {
-        // Valencia (América Latina)
+        // Valencia (2007 - América Latina)
         if (sexo === 'm') {
             if (age < 30) tmb = (13.37 * weight) + 747;
-            else if (age < 60) tmb = (11.02 * weight) + 679;
-            else tmb = (10.92 * weight) + 510;
+            else if (age < 60) tmb = (13.08 * weight) + 693;
+            else tmb = (14.21 * weight) + 429;
         } else {
             if (age < 30) tmb = (11.02 * weight) + 679;
-            else if (age < 60) tmb = (10.92 * weight) + 510;
+            else if (age < 60) tmb = (10.92 * weight) + 677;
             else tmb = (10.98 * weight) + 520;
         }
     } else if (method === 'rozashizgal') {
-        // Roza y Shizgal (Harris-Benedict Revisada 1984)
+        // Roza y Shizgal (Harris-Benedict Revisada 1984) - requiere talla en cm
         if (sexo === 'm') {
-            tmb = 88.362 + (13.397 * weight) + (4.799 * height) - (5.677 * age);
+            tmb = 88.362 + (13.397 * weight) + (4.799 * heightCm) - (5.677 * age);
         } else {
-            tmb = 447.593 + (9.247 * weight) + (3.098 * height) - (4.330 * age);
+            tmb = 447.593 + (9.247 * weight) + (3.098 * heightCm) - (4.330 * age);
         }
     } else if (method === 'owen') {
         // Owen (1986)
@@ -8698,11 +8749,11 @@ function calcTMB_OMS() {
         }
 
     } else if (method === 'msj') {
-        // Mifflin-St Jeor
+        // Mifflin-St Jeor - requiere talla en cm
         if (sexo === 'm') {
-            tmb = (10 * weight) + (6.25 * height) - (5 * age) + 5;
+            tmb = (10 * weight) + (6.25 * heightCm) - (5 * age) + 5;
         } else {
-            tmb = (10 * weight) + (6.25 * height) - (5 * age) - 161;
+            tmb = (10 * weight) + (6.25 * heightCm) - (5 * age) - 161;
         }
     }
 
@@ -9507,6 +9558,10 @@ window.setSkState = (qId, value, ptsYes) => {
         scoreLabel.style.color = value === 'Sí' ? '#e74c3c' : '#95a5a6';
     }
 
+    if (!AppState.patient.strongkids) AppState.patient.strongkids = {};
+    if (!AppState.patient.strongkids.answers) AppState.patient.strongkids.answers = {};
+    AppState.patient.strongkids.answers[qId] = value;
+
     window.calculateStrongKids();
 };
 
@@ -9865,8 +9920,9 @@ window.showCurve = function(type) {
     if (dot2) dot2.style.display = 'none'; // default hide dot2
     
     // Data extraction
-    const peso = parseFloat(document.getElementById('peso').value) || 0;
-    let talla = parseFloat(document.getElementById('estatura').value) || 0; // en cm (could be entered in meters)
+    const peso = parseFloat(String(document.getElementById('peso')?.value || '').replace(',', '.')) || 0;
+    const rawEstCurve = String(document.getElementById('estatura')?.value || '').replace(',', '.');
+    let talla = parseFloat(rawEstCurve) || 0; // en cm (could be entered in meters)
     if (talla > 0 && talla <= 3) {
         talla = talla * 100;
     }
@@ -10815,7 +10871,7 @@ window.applyCensusChanges = async function() {
                 user_id: currentUserId || null,
                 _localUpdatedAt: nowMs,
                 metadata: {
-                    patient_type: activeLoc.patientType || 'adult',
+                    patient_type: activeLoc.type || activeLoc.patientType || 'adult',
                     num_ficha: change.num_ficha || '',
                     regimen: change.regimen || '',
                     patologia_dm: !!change.patologia_dm,
@@ -10880,7 +10936,7 @@ window.applyCensusChanges = async function() {
                                 estado_sala: 'activo',
                                 user_id: currentUserId || null,
                                 metadata: {
-                                    patient_type: activeLoc.patientType || 'adult',
+                                    patient_type: activeLoc.type || activeLoc.patientType || 'adult',
                                     num_ficha: change.num_ficha || '',
                                     regimen: change.regimen || '',
                                     patologia_dm: !!change.patologia_dm,
@@ -10939,7 +10995,7 @@ window.applyCensusChanges = async function() {
                                 estado_sala: 'activo',
                                 user_id: currentUserId || null,
                                 metadata: {
-                                    patient_type: activeLoc.patientType || 'adult',
+                                    patient_type: activeLoc.type || activeLoc.patientType || 'adult',
                                     num_ficha: change.num_ficha || '',
                                     regimen: change.regimen || '',
                                     patologia_dm: !!change.patologia_dm,
@@ -12472,18 +12528,21 @@ window.renderWardBedsGrid = async function(silent = false) {
                             <button class="btn-micro" onclick="window.scrollToFloatingPatients()" style="background:#be123c; color:white; border:none; padding:4px 10px; border-radius:6px; font-size:0.75rem; font-weight:bold; cursor:pointer;" title="Ver pacientes fuera de servicio">👇 Ver Pacientes</button>
                         </div>
                         <div style="display:flex; align-items:center; gap:8px;">
-                            <button id="btnToggleTableCols" onclick="window.toggleColumnVisibilityMenu(event)" style="background:#475569; color:white; border:none; padding:5px 12px; border-radius:6px; font-size:0.75rem; font-weight:bold; cursor:pointer;" title="Personalizar columnas visibles en la vista de tabla">👁️ Columnas</button>
+                            ${viewMode === 'table' ? `<button id="btnToggleTableCols" onclick="window.toggleColumnVisibilityMenu(event)" style="background:#475569; color:white; border:none; padding:5px 12px; border-radius:6px; font-size:0.75rem; font-weight:bold; cursor:pointer;" title="Personalizar columnas visibles en la vista de tabla">👁️ Columnas</button>` : ''}
                             <button onclick="window.dischargeAllFloatingPatients()" style="background:#881337; color:white; border:none; padding:5px 12px; border-radius:6px; font-size:0.75rem; font-weight:bold; cursor:pointer;" title="Dar de alta a todos los pacientes fuera de servicio">🧹 Dar de alta a todos (${floatingPatients.length})</button>
                         </div>
                     </div>
                 `;
-            } else {
+            } else if (viewMode === 'table') {
                 transitAlertContainer.style.display = 'block';
                 transitAlertContainer.innerHTML = `
                     <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:8px; margin-bottom:8px;">
                         <button id="btnToggleTableCols" onclick="window.toggleColumnVisibilityMenu(event)" style="background:#475569; color:white; border:none; padding:5px 12px; border-radius:6px; font-size:0.75rem; font-weight:bold; cursor:pointer;" title="Personalizar columnas visibles en la vista de tabla">👁️ Columnas Visibles</button>
                     </div>
                 `;
+            } else {
+                transitAlertContainer.style.display = 'none';
+                transitAlertContainer.innerHTML = '';
             }
         }
 
@@ -12520,15 +12579,20 @@ window.renderWardBedsGrid = async function(silent = false) {
                         <tbody>
             `;
 
+            const matchBedPatient = (bedName) => {
+                const cleanB = bedName.replace(/[^a-zA-Z0-9]/g, '').toUpperCase();
+                return matchedPatients.find(pat => pat.cama === bedName || (pat.cama && pat.cama.replace(/[^a-zA-Z0-9]/g, '').toUpperCase() === cleanB));
+            };
+
             groupOrder.forEach((roomName, roomIndex) => {
                 const bedsInRoom = groupedBeds[roomName];
                 const matchingInRoom = bedsInRoom.filter(b => {
-                    const p = matchedPatients.find(pat => pat.cama === b);
+                    const p = matchBedPatient(b);
                     return p && (evalFilter === 'all' || p._matchesEvalFilter);
                 }).length;
                 if (evalFilter !== 'all' && matchingInRoom === 0) return;
 
-                const occupiedInRoom = bedsInRoom.filter(b => matchedPatients.some(p => p.cama === b)).length;
+                const occupiedInRoom = bedsInRoom.filter(b => !!matchBedPatient(b)).length;
                 
                 tableHTML += `
                     <tr class="room-header-row ${occupiedInRoom === 0 ? 'empty-room-row' : ''}" style="background: #f8fafc; font-weight: 800; color: #1e3a8a; border-top: 2px solid #cbd5e1; height: 32px;">
@@ -12539,7 +12603,7 @@ window.renderWardBedsGrid = async function(silent = false) {
                 `;
 
                 bedsInRoom.forEach(bedName => {
-                    const patient = matchedPatients.find(p => p.cama === bedName);
+                    const patient = matchBedPatient(bedName);
                     
                     if (evalFilter !== 'all' && (!patient || !patient._matchesEvalFilter)) {
                         return;
@@ -12626,12 +12690,13 @@ window.renderWardBedsGrid = async function(silent = false) {
                             }
                         }
 
-                        // Dietoterapia text (Régimen FIRST)
+                        // Dietoterapia text (Régimen FIRST, resolving readable formula name instead of raw ID)
                         const regimenVal = patient.metadata?.regimen || '';
                         let dietDetail = '';
-                        const formula = patient.metadata?.simulator?.formula || '';
-                        if (formula) {
-                            dietDetail = formula;
+                        const formulaId = patient.metadata?.simulator?.formula || '';
+                        if (formulaId) {
+                            const fObj = AppState.formulas?.find(f => f.id === formulaId);
+                            dietDetail = fObj ? fObj.name : formulaId;
                         } else if (patient.metadata?.simulator?.oral?.kcal) {
                             dietDetail = `Oral (${patient.metadata.simulator.oral.kcal} kcal)`;
                         }
@@ -12697,7 +12762,7 @@ window.renderWardBedsGrid = async function(silent = false) {
                                 <td class="col-dieta" style="padding: 2px 4px;"><textarea placeholder="Régimen / Dietoterapia" style="width:100%; border:none; background:transparent; font-size:0.7rem; color:#0f766e; font-weight:600; outline:none; resize:vertical; font-family:inherit; min-height:22px; line-height:1.2;" onchange="window.quickUpdatePatientField('${patient.id}', 'regimen', this.value)" title="Dietoterapia (Editar)">${dietText}</textarea></td>
                                 <td class="col-obs" style="padding: 2px 4px;"><textarea placeholder="Observaciones..." style="width:100%; border:none; background:transparent; font-size:0.65rem; color:#64748b; outline:none; resize:vertical; font-family:inherit; min-height:22px; line-height:1.2;" onchange="window.quickUpdatePatientField('${patient.id}', 'obs_generales', this.value)" title="Observaciones (Editar - Alt+Enter o Enter para nueva línea)">${customObs || ''}</textarea></td>
                                 <td class="col-antropo" style="padding: 2px; text-align: center;"><input type="number" step="0.1" value="${patient.peso_kg || ''}" placeholder="--" class="input-table-peso" style="width:100%; border:none; background:transparent; text-align:center; font-weight:700; font-size:0.75rem; color:#1e293b; outline:none;" oninput="window.calculateTableIMC('${patient.id}')" onchange="window.quickUpdatePatientField('${patient.id}', 'peso_kg', this.value)" title="Peso (Editar)"></td>
-                                <td class="col-antropo" style="padding: 2px; text-align: center;"><input type="number" step="0.1" value="${patient.talla_cm || (patient.estatura_m ? Math.round(patient.estatura_m * 100) : '')}" placeholder="--" class="input-table-talla" style="width:100%; border:none; background:transparent; text-align:center; font-size:0.75rem; color:#1e293b; outline:none;" oninput="window.calculateTableIMC('${patient.id}')" onchange="window.quickUpdatePatientField('${patient.id}', 'talla_cm', this.value)" title="Talla cm (Editar)"></td>
+                                <td class="col-antropo" style="padding: 2px; text-align: center;"><input type="number" step="0.1" value="${patient.metadata?.talla_cm || patient.talla_cm || (patient.estatura_m ? Math.round(patient.estatura_m * 100) : '')}" placeholder="--" class="input-table-talla" style="width:100%; border:none; background:transparent; text-align:center; font-size:0.75rem; color:#1e293b; outline:none;" oninput="window.calculateTableIMC('${patient.id}')" onchange="window.quickUpdatePatientField('${patient.id}', 'talla_cm', this.value)" title="Talla cm (Editar)"></td>
                                 <td class="col-imc" id="table_imc_${patient.id}" style="padding: 6px 10px; text-align: center; font-weight:700; color:#1e3a8a;">${imcStr}</td>
                                 <td class="col-imc" id="table_est_${patient.id}" style="padding: 6px 10px; text-align: center; ${statusBgStyle}">${abbrevStatus}</td>
                                 <td class="col-nrs" id="table_scrg_${patient.id}" style="padding: 6px 10px; text-align: center;"><span style="${nrsBgStyle}">${nrsVal}</span></td>
@@ -12727,6 +12792,7 @@ window.renderWardBedsGrid = async function(silent = false) {
                                     <button class="btn-register-patient" onclick="window.registerPatientInBed('${bedName}')" style="padding: 2px 8px; font-size: 0.65rem; margin-left:10px;">
                                         ➕ Registrar Paciente
                                     </button>
+                                </td>
                             </tr>
                         `;
                     }
@@ -12810,7 +12876,7 @@ window.renderWardBedsGrid = async function(silent = false) {
                                 <td class="col-dieta" style="padding: 2px 4px;"><input type="text" value="${dietText}" placeholder="Régimen / Dietoterapia" style="width:100%; border:none; background:transparent; font-size:0.7rem; color:#0f766e; font-weight:600; outline:none;" onchange="window.quickUpdatePatientField('${patient.id}', 'regimen', this.value)" title="Dietoterapia (Editar)"></td>
                                 <td class="col-obs" style="padding: 2px 4px;"><input type="text" value="${patient.metadata?.observaciones_generales || ''}" placeholder="Observaciones..." style="width:100%; border:none; background:transparent; font-size:0.65rem; color:#64748b; outline:none;" onchange="window.quickUpdatePatientField('${patient.id}', 'obs_generales', this.value)" title="Observaciones (Editar)"></td>
                                 <td class="col-antropo" style="padding: 2px; text-align: center;"><input type="number" step="0.1" value="${patient.peso_kg || ''}" placeholder="--" class="input-table-peso" style="width:100%; border:none; background:transparent; text-align:center; font-weight:700; font-size:0.75rem; color:#1e293b; outline:none;" oninput="window.calculateTableIMC('${patient.id}')" onchange="window.quickUpdatePatientField('${patient.id}', 'peso_kg', this.value, true)" title="Peso (Editar)"></td>
-                                <td class="col-antropo" style="padding: 2px; text-align: center;"><input type="number" step="0.1" value="${patient.talla_cm || ''}" placeholder="--" class="input-table-talla" style="width:100%; border:none; background:transparent; text-align:center; font-size:0.75rem; color:#1e293b; outline:none;" oninput="window.calculateTableIMC('${patient.id}')" onchange="window.quickUpdatePatientField('${patient.id}', 'talla_cm', this.value, true)" title="Talla cm (Editar)"></td>
+                                <td class="col-antropo" style="padding: 2px; text-align: center;"><input type="number" step="0.1" value="${patient.metadata?.talla_cm || patient.talla_cm || (patient.estatura_m ? Math.round(patient.estatura_m * 100) : '')}" placeholder="--" class="input-table-talla" style="width:100%; border:none; background:transparent; text-align:center; font-size:0.75rem; color:#1e293b; outline:none;" oninput="window.calculateTableIMC('${patient.id}')" onchange="window.quickUpdatePatientField('${patient.id}', 'talla_cm', this.value, true)" title="Talla cm (Editar)"></td>
                                 <td class="col-imc" id="table_imc_${patient.id}" style="padding: 6px 10px; text-align: center; font-weight:700; color:#9d174d;">${imcStr}</td>
                                 <td class="col-imc" id="table_est_${patient.id}" style="padding: 6px 10px; text-align: center; font-weight:700; color:#9d174d;">${abbrevStatus}</td>
                                 <td class="col-nrs" id="table_scrg_${patient.id}" style="padding: 6px 10px; text-align: center;"><span style="${nrsBgStyle}">${nrsVal}</span></td>
@@ -12947,7 +13013,9 @@ window.renderWardBedsGrid = async function(silent = false) {
                     const regimen = patient.metadata?.regimen || '';
                     const isDM = patient.metadata?.patologia_dm;
                     const obsGen = patient.metadata?.observaciones_generales || '';
-                    const formula = patient.metadata?.simulator?.formula || 'Ninguna';
+                    const formulaId = patient.metadata?.simulator?.formula || '';
+                const formulaObj = formulaId ? AppState.formulas?.find(f => f.id === formulaId) : null;
+                const formula = formulaObj ? formulaObj.name : (formulaId || 'Ninguna');
                     
                     card.innerHTML = `
                         <div class="bed-header">
@@ -13041,7 +13109,9 @@ window.renderWardBedsGrid = async function(silent = false) {
                 const tmtKcal = patient.tmt || '--';
                 const weight = patient.peso_kg || '--';
                 const dx = patient.diagnostico || 'Sin diagnóstico';
-                const formula = patient.metadata?.simulator?.formula || 'Ninguna';
+                const formulaId = patient.metadata?.simulator?.formula || '';
+                const formulaObj = formulaId ? AppState.formulas?.find(f => f.id === formulaId) : null;
+                const formula = formulaObj ? formulaObj.name : (formulaId || 'Ninguna');
                 const displayBed = patient.cama || 'Sin Cama';
                 
                 card.innerHTML = `
@@ -13129,6 +13199,7 @@ window.togglePatientStateGrid = async function(id, newState) {
         const p = localCache.find(x => x && (x.id === id || x.id === dbId));
         if (p) {
             p.estado_sala = newState;
+            p._localUpdatedAt = Date.now();
             localStorage.setItem('local_ward_patients', JSON.stringify(localCache));
         }
     } catch(e) {}
@@ -13176,7 +13247,7 @@ window.reactivateDischargedPatient = async function(id) {
     showToast(`↩️ ¡${patientName || 'Paciente'} re-ingresado a la sala activa!`);
 
     if (typeof window.loadHistoryList === 'function') {
-        await window.loadHistoryList(false);
+        await window.loadHistoryList(true);
     }
     await window.renderWardBedsGrid();
 };
@@ -13643,6 +13714,32 @@ window.renderRTHMinerals = (rthObj, vol) => {
             </div>
         `;
     }).join('');
+};
+
+// Helper para sincronizar de inmediato cambios del paciente activo en el caché de Vista de Sala (VI/VGO)
+window.savePatientToLocalStorage = (patientObj) => {
+    if (!patientObj || (!patientObj.id && !patientObj.cama)) return;
+    try {
+        let localCache = JSON.parse(localStorage.getItem('local_ward_patients') || '[]');
+        const idx = localCache.findIndex(p => p && (
+            (patientObj.id && String(p.id) === String(patientObj.id)) ||
+            (patientObj.cama && p.cama && p.cama.trim().toUpperCase() === patientObj.cama.trim().toUpperCase())
+        ));
+        if (idx >= 0) {
+            localCache[idx] = {
+                ...localCache[idx],
+                evaluado: patientObj.evaluado !== undefined ? patientObj.evaluado : localCache[idx].evaluado,
+                metadata: {
+                    ...(localCache[idx].metadata || {}),
+                    ...(patientObj.metadata || {})
+                },
+                _localUpdatedAt: Date.now()
+            };
+            localStorage.setItem('local_ward_patients', JSON.stringify(localCache));
+        }
+    } catch (e) {
+        console.warn("savePatientToLocalStorage warning:", e);
+    }
 };
 
 // Multi-device cloud sync when switching back to this tab/device (Mobile <-> PC)

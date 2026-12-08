@@ -468,7 +468,7 @@
                             </div>
                             <div class="mini-input">
                                 <label>Talla (m o cm)</label>
-                                <input type="text" id="estatura" placeholder="m o cm" onchange="if(AppState.patient && (AppState.patient.id || AppState.patient.cama)) window.quickUpdatePatientField(AppState.patient.id || AppState.patient.cama, 'talla_cm', this.value); if(typeof calculateNutritionalAssessment === 'function') calculateNutritionalAssessment();">
+                                <input type="text" id="estatura" placeholder="m o cm" onchange="if(AppState.patient && (AppState.patient.id || AppState.patient.cama)) window.quickUpdatePatientField(AppState.patient.id || AppState.patient.cama, 'talla_cm', this.value); if(typeof calculateRequirements === 'function') calculateRequirements();">
                             </div>
                             <div class="mini-input" id="colCintura">
                                 <label>Cintura (cm)</label>
