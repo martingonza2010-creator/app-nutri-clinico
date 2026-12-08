@@ -1078,7 +1078,7 @@ function initCompactLayout() {
                     }
                     return AppState.patient.metadata?.regimen || '';
                 })();
-                const currentVia = document.getElementById('viaAlimentacionSelect')?.value || (AppState.patient.metadata?.via_alimentacion || 'auto');
+                const currentVia = window.detectFeedingRoute ? window.detectFeedingRoute() : 'auto';
                 const activeLocStr = localStorage.getItem('activeLocation');
 
                 const metadata = {
@@ -2587,12 +2587,6 @@ window.loadPatient = async (id) => {
         if (data.metadata && data.metadata.strongkids) {
             AppState.patient.strongkids = JSON.parse(JSON.stringify(data.metadata.strongkids));
             if (typeof window.calculateStrongKids === 'function') window.calculateStrongKids();
-        }
-
-        // Restore viaAlimentacionSelect if stored
-        const viaSelect = document.getElementById('viaAlimentacionSelect');
-        if (viaSelect) {
-            viaSelect.value = data.metadata?.via_alimentacion || 'auto';
         }
 
         // Restore stress factor before running calculations
@@ -4318,25 +4312,21 @@ function initSimulatorLogic() {
     }
 
     // Trigger update on any module/oral/iv input change
-    document.querySelectorAll('.input-module, .input-oral, .input-iv, #ivType').forEach(inp => {
+    document.querySelectorAll('.input-module, .input-oral, .input-iv').forEach(inp => {
         inp.addEventListener('input', runSimulation);
     });
+    const ivTypeSel = document.getElementById('ivType');
+    if (ivTypeSel) ivTypeSel.addEventListener('change', runSimulation);
 
     // Escuchas para regímenes predefinidos y barra de consumo
     const oralDietType = document.getElementById('oralDietType');
     const oralIntakePercent = document.getElementById('oralIntakePercent');
-    const viaAlimentacionSelect = document.getElementById('viaAlimentacionSelect');
     if (oralDietType) oralDietType.addEventListener('change', updateOralIntakePreset);
     if (oralIntakePercent) oralIntakePercent.addEventListener('input', updateOralIntakeSlider);
-    if (viaAlimentacionSelect) {
-        viaAlimentacionSelect.addEventListener('change', () => {
-            if (!AppState.patient.metadata) AppState.patient.metadata = {};
-            AppState.patient.metadata.via_alimentacion = viaAlimentacionSelect.value;
-        });
-    }
 
-    // Si el usuario edita de forma manual los campos, revertir a "Personalizado" y 100% de barra
+    // Si el usuario edita manualmente kcal/macros orales (excepto Agua), revertir a "Personalizado" y 100% de barra
     document.querySelectorAll('.input-oral').forEach(inp => {
+        if (inp.id === 'oralWater') return;
         inp.addEventListener('input', () => {
             const oralDietType = document.getElementById('oralDietType');
             const oralIntakePercent = document.getElementById('oralIntakePercent');
@@ -4789,37 +4779,43 @@ window.matchOralDietFromRegimen = (regimenStr) => {
 };
 
 window.detectFeedingRoute = () => {
-    const viaSel = document.getElementById('viaAlimentacionSelect')?.value;
-    if (viaSel && viaSel !== 'auto') {
-        return viaSel;
-    }
-    
-    // Auto-detection
-    const hasEnteral = !!(document.getElementById('formulaSelect')?.value && parseFloat(document.getElementById('volume')?.value) > 0);
-    const hasIV = !!(document.getElementById('ivType')?.value && parseFloat(document.getElementById('ivVolume')?.value) > 0);
+    const fId = document.getElementById('formulaSelect')?.value;
+    const formula = AppState.formulas?.find(f => f.id === fId);
+    const volVal = parseFloat(document.getElementById('volume')?.value) || 0;
+    const isBotellin = !!(formula && formula.isBotellin);
+
+    const hasBotellin = !!(formula && isBotellin && volVal > 0);
+    const hasEnteral = !!(formula && !isBotellin && volVal > 0);
+    const ivTypeVal = document.getElementById('ivType')?.value;
+    const hasIV = !!(ivTypeVal && ivTypeVal !== 'none' && parseFloat(document.getElementById('ivVolume')?.value) > 0);
+
     const dietSelect = document.getElementById('oralDietType');
     const oralKcal = parseFloat(document.getElementById('oralKcal')?.value) || 0;
     const isCero = dietSelect && dietSelect.value === 'cero';
-    const hasOral = (dietSelect && dietSelect.value && dietSelect.value !== 'custom' && !isCero) || oralKcal > 0;
+    const hasOralDiet = !isCero && ((dietSelect && dietSelect.value && dietSelect.value !== 'custom') || oralKcal > 0);
+    const hasOral = hasOralDiet || hasBotellin;
 
-    if (isCero) return 'cero';
-    if (hasIV && !hasEnteral && !hasOral) return 'parenteral_central';
     if (hasEnteral && hasOral) return 'mixta';
-    if (hasEnteral) return 'sng';
+    if (hasEnteral) return 'enteral';
     if (hasOral) return 'oral';
+    if (isCero && hasIV) return 'cero_iv';
+    if (isCero) return 'cero';
+    if (hasIV) return 'parenteral_central';
     return 'oral';
 };
 
 window.getFeedingRouteLabel = (routeKey) => {
     switch (routeKey) {
         case 'oral': return 'Vía Oral';
+        case 'enteral': return 'Vía Enteral';
         case 'sng': return 'Sonda Nasogástrica (SNG)';
         case 'sne': return 'Sonda Nasoyeyunal (SNE)';
         case 'gtt': return 'Gastrostomía (GTT)';
         case 'yey': return 'Yeyunostomía (YEY)';
-        case 'mixta': return 'Vía Mixta (Oral + Enteral)';
+        case 'mixta': return 'Alimentación Mixta (Oral + Enteral)';
         case 'parenteral_central': return 'Vía Central (Parenteral)';
         case 'parenteral_periferica': return 'Vía Periférica (Parenteral)';
+        case 'cero_iv': return 'Régimen Cero + Sueroterapia';
         case 'cero': return 'Régimen Cero (Ayuno)';
         default: return 'Vía Oral';
     }
@@ -4895,35 +4891,49 @@ window.generateDietoterapiaString = (kcalFinal, protFinal, pesoCalc) => {
     }
 
     const regimenName = window.getSelectedRegimenName ? window.getSelectedRegimenName() : '';
+    const dietSelect = document.getElementById('oralDietType');
+    const isCero = (dietSelect && dietSelect.value === 'cero') || (regimenName && /cero|ayuno/i.test(regimenName));
     const route = window.detectFeedingRoute ? window.detectFeedingRoute() : 'oral';
-    const routeLabel = window.getFeedingRouteLabel ? window.getFeedingRouteLabel(route) : 'Vía Oral';
 
-    // Enteral info
+    // Formula / Botellin info
     let enteralStr = '';
+    let supplementStr = '';
     const fId = document.getElementById('formulaSelect')?.value;
     const formula = AppState.formulas?.find(f => f.id === fId);
     const volVal = parseFloat(document.getElementById('volume')?.value) || 0;
     const timesVal = parseInt(document.getElementById('volumeTimes')?.value) || 1;
     const volTotal = volVal * timesVal;
     if (formula && volTotal > 0) {
-        enteralStr = `Soporte Enteral: ${formula.name} (${timesVal > 1 ? `${volVal} ml x ${timesVal}` : `${volTotal} ml`}`;
-        const dilVal = document.getElementById('dilution')?.value;
-        if (dilVal && parseFloat(dilVal) > 0) enteralStr += `, Dilución: ${dilVal}%`;
-        enteralStr += `)`;
+        if (formula.isBotellin) {
+            const unitLabel = volTotal === 1 ? 'unidad' : 'unidades';
+            const totalMl = Math.round(volTotal * (formula.volUnit || 200));
+            supplementStr = `Suplementación Oral: ${formula.name} (${volTotal} ${unitLabel}, ${totalMl} ml totales)`;
+        } else {
+            enteralStr = `Soporte Enteral: ${formula.name} (${timesVal > 1 ? `${volVal} ml x ${timesVal} (${volTotal} ml)` : `${volTotal} ml`}`;
+            const dilVal = document.getElementById('dilution')?.value;
+            if (formula.type === 'p' && dilVal && parseFloat(dilVal) > 0) enteralStr += `, Dilución: ${dilVal}%`;
+            enteralStr += `)`;
+        }
     }
 
-    // Parenteral info
+    // Parenteral / Sueroterapia info
     let ivStr = '';
     const ivType = document.getElementById('ivType')?.value;
     const ivVol = parseFloat(document.getElementById('ivVolume')?.value) || 0;
-    if (ivType && ivVol > 0) {
-        ivStr = `Soporte Parenteral: ${ivType} (${ivVol} ml)`;
+    if (ivType && ivType !== 'none' && ivVol > 0) {
+        const ivLabels = {
+            sg5: 'Suero Glucosado 5%',
+            sg10: 'Suero Glucosado 10%',
+            sf: 'Suero Fisiológico 0.9%',
+            ringer: 'Ringer Lactato'
+        };
+        ivStr = `Sueroterapia: ${ivLabels[ivType] || ivType} (${ivVol} ml)`;
     }
 
     // Modules info
     let modParts = [];
     if (parseFloat(document.getElementById('modNessucar')?.value) > 0) modParts.push(`Nessucar ${document.getElementById('modNessucar').value}g`);
-    if (parseFloat(document.getElementById('modMCT')?.value) > 0) modParts.push(`MCT Oil ${document.getElementById('modMCT').value}g`);
+    if (parseFloat(document.getElementById('modMCT')?.value) > 0) modParts.push(`MCT Oil ${document.getElementById('modMCT').value} ml`);
     if (parseFloat(document.getElementById('modEnterex')?.value) > 0) modParts.push(`Enterex ${document.getElementById('modEnterex').value}g`);
     if (parseFloat(document.getElementById('modBanatrol')?.value) > 0) modParts.push(`Banatrol ${document.getElementById('modBanatrol').value}g`);
     if (parseFloat(document.getElementById('modProteinex')?.value) > 0) modParts.push(`Proteinex ${document.getElementById('modProteinex').value}g`);
@@ -4931,23 +4941,33 @@ window.generateDietoterapiaString = (kcalFinal, protFinal, pesoCalc) => {
     const modStr = modParts.length > 0 ? `Módulos: ${modParts.join(', ')}` : '';
 
     let baseDiet = '';
-    if (route === 'cero' || (regimenName && /cero|ayuno/i.test(regimenName))) {
-        baseDiet = 'Régimen Cero (Ayuno)';
-    } else if (route === 'oral' || (!enteralStr && !ivStr)) {
-        if (regimenName) {
-            baseDiet = `Régimen ${regimenName} distribuido en 4 servicios principales`;
+    if (isCero) {
+        if (enteralStr) {
+            baseDiet = `Régimen Cero + ${enteralStr}`;
+        } else if (supplementStr) {
+            baseDiet = `Régimen Cero + ${supplementStr}`;
         } else {
-            baseDiet = `Régimen común según indicación clínica distribuido en 4 servicios principales`;
+            baseDiet = 'Régimen Cero (Ayuno)';
         }
+        if (ivStr) baseDiet += ` + ${ivStr}`;
     } else if (route === 'mixta' || (regimenName && enteralStr)) {
         const oralPart = regimenName ? `Régimen ${regimenName} distribuido en 4 servicios principales` : 'Alimentación Oral';
-        baseDiet = `${oralPart} + ${enteralStr} por ${routeLabel}`;
+        baseDiet = `${oralPart} + ${enteralStr} (Alimentación Mixta)`;
+        if (ivStr) baseDiet += ` + ${ivStr}`;
     } else if (enteralStr) {
-        baseDiet = `${enteralStr} por ${routeLabel}`;
+        baseDiet = enteralStr;
+        if (ivStr) baseDiet += ` + ${ivStr}`;
+    } else if (regimenName) {
+        baseDiet = `Régimen ${regimenName} distribuido en 4 servicios principales`;
+        if (supplementStr) baseDiet += ` + ${supplementStr}`;
+        if (ivStr) baseDiet += ` + ${ivStr}`;
+    } else if (supplementStr) {
+        baseDiet = supplementStr;
+        if (ivStr) baseDiet += ` + ${ivStr}`;
     } else if (ivStr) {
-        baseDiet = `${ivStr} por ${routeLabel}`;
+        baseDiet = ivStr;
     } else {
-        baseDiet = regimenName ? `Régimen ${regimenName}` : 'Régimen según indicación clínica';
+        baseDiet = `Régimen común según indicación clínica distribuido en 4 servicios principales`;
     }
 
     let result = baseDiet;
@@ -7281,11 +7301,14 @@ function initGlobalEvents() {
         const cm = estaturaM > 0 ? (estaturaM * 100).toFixed(1) : (parseFloat(document.getElementById('tallaCM')?.value) || (p.estatura ? (p.estatura * 100).toFixed(1) : 0));
         const sctVal = document.getElementById('valSCT')?.innerText || '-- m²';
 
-        const isBotellin = formula && formula.isBotellin;
+        const isBotellin = !!(formula && formula.isBotellin);
         const rawVol = parseFloat(document.getElementById('volume')?.value) || 0;
         const mode = AppState.patient?.type || 'adult';
         let volText = "";
-        if (mode === 'pediatric' || mode === 'neonate') {
+        if (isBotellin) {
+            const unitLbl = vol === 1 ? 'unidad' : 'unidades';
+            volText = `${vol} ${unitLbl} (${Math.round(vol * (formula.volUnit || 200))} ml totales)`;
+        } else if (mode === 'pediatric' || mode === 'neonate') {
             const tInp = document.getElementById('volumeTimes');
             const times = tInp ? parseInt(tInp.value) || 1 : 1;
             if (times > 1) {
@@ -7294,7 +7317,7 @@ function initGlobalEvents() {
                 volText = `${rawVol} ml`;
             }
         } else {
-            volText = isBotellin ? `${vol} Unidad(es) (${vol * (formula.volUnit || 1)} ml totales)` : `${vol} ml`;
+            volText = `${vol} ml`;
         }
 
         // Build VI Clinical Note Text
@@ -7732,11 +7755,13 @@ Hospital Regional de Antofagasta`;
         // Obtener dietoterapia actual dinámicamente
         let volText = "";
         let modulesText = "";
-        const formula = AppState.formulas?.find(f => f.id === AppState.patient.formulaId);
+        const selectedFId = document.getElementById('formulaSelect')?.value || AppState.patient.formulaId;
+        const formula = AppState.formulas?.find(f => f.id === selectedFId);
         if (formula) {
-            const isBotellin = formula.type === 'l' && (formula.id.includes('botellin') || formula.id.includes('liquido') || formula.id.includes('ready'));
-            const vol = parseFloat(document.getElementById('volumen')?.value) || 0;
-            volText = isBotellin ? `${vol} Unidad(es) (${vol * formula.volUnit} ml totales)` : `${vol} ml`;
+            const isBotellin = !!formula.isBotellin;
+            const vol = window.getEffectiveSimulationVolume ? window.getEffectiveSimulationVolume() : (parseFloat(document.getElementById('volume')?.value) || 0);
+            const unitLbl = vol === 1 ? 'unidad' : 'unidades';
+            volText = isBotellin ? `${vol} ${unitLbl} (${Math.round(vol * (formula.volUnit || 200))} ml totales)` : `${vol} ml`;
         }
 
         // Modular supplements details
