@@ -1161,6 +1161,8 @@ function initCompactLayout() {
                             fresubin: document.getElementById('modFresubin')?.value || ""
                         },
                         oral: {
+                            diet_type: document.getElementById('oralDietType')?.value || "custom",
+                            intake_percent: document.getElementById('oralIntakePercent')?.value || "100",
                             kcal: document.getElementById('oralKcal')?.value || "",
                             prot: document.getElementById('oralProt')?.value || "",
                             cho: document.getElementById('oralCHO')?.value || "",
@@ -2593,43 +2595,6 @@ window.loadPatient = async (id) => {
             viaSelect.value = data.metadata?.via_alimentacion || 'auto';
         }
 
-        // Auto select Ingesta Oral diet from Dietools regimen metadata
-        if (data.metadata && data.metadata.regimen) {
-            const regText = data.metadata.regimen.toLowerCase().trim();
-            const oralSelect = document.getElementById('oralDietType');
-            if (oralSelect) {
-                let matched = false;
-                for (let i = 0; i < oralSelect.options.length; i++) {
-                    const optText = oralSelect.options[i].text.toLowerCase();
-                    const cleanOpt = optText.replace(/\s*\(\d+\s*kcal\)/i, '').trim();
-                    const optVal = oralSelect.options[i].value.toLowerCase();
-                    if (optVal !== 'custom' && (optText.includes(regText) || regText.includes(cleanOpt) || cleanOpt.includes(regText))) {
-                        oralSelect.selectedIndex = i;
-                        matched = true;
-                        break;
-                    }
-                }
-                if (!matched) {
-                    if (regText.includes('hipoglucidica') || regText.includes('hpgl') || regText.includes('diabetico') || regText.includes('chandi')) oralSelect.value = 'papilla_diabetico';
-                    else if (regText.includes('hiperproteica') || regText.includes('hpprt')) oralSelect.value = 'hyperproteico';
-                    else if (regText.includes('papilla') && regText.includes('livian')) oralSelect.value = 'papilla_liviana';
-                    else if (regText.includes('papilla')) oralSelect.value = 'papilla';
-                    else if (regText.includes('hiposodica') || regText.includes('hpsd')) oralSelect.value = 'hiposodico';
-                    else if (regText.includes('chanli') || regText.includes('liviana') || regText.includes('liv')) oralSelect.value = 'liviano';
-                    else if (regText.includes('blanda') || regText.includes('sres') || regText.includes('sin residuo')) oralSelect.value = 'blando_sin_residuos';
-                    else if (regText.includes('hipercalorica')) oralSelect.value = 'hypercalorico';
-                    else if (regText.includes('hipocalorica')) oralSelect.value = 'hipocalorico';
-                    else if (regText.includes('hipoproteica')) oralSelect.value = 'hipoproteico';
-                    else if (regText.includes('cero') || regText.includes('regce') || regText.includes('ayuno')) oralSelect.value = 'cero';
-                    else if (regText.includes('liquido') || regText.includes('liqfr')) oralSelect.value = 'liquido';
-                    else if (regText.includes('comun') || regText.includes('normal')) oralSelect.value = 'comun';
-                    else oralSelect.value = 'custom';
-                }
-
-                oralSelect.dispatchEvent(new Event('change'));
-            }
-        }
-
         // Restore stress factor before running calculations
         if (data.metadata && data.metadata.simulator && data.metadata.simulator.estres) {
             if (document.getElementById('estres')) {
@@ -2660,12 +2625,67 @@ window.loadPatient = async (id) => {
         const histModal = document.getElementById('historyModal');
         if (histModal) histModal.classList.remove('active');
 
+        // Helper to apply Oral Intake (respects saved custom values/percent; otherwise auto-populates from Dietools regimen)
+        const applyLoadedOralIntake = (simOral, regimenStr) => {
+            const oralSelect = document.getElementById('oralDietType');
+            const pctSlider = document.getElementById('oralIntakePercent');
+            const pctBadge = document.getElementById('oralIntakePercentBadge');
+            const inpKcal = document.getElementById('oralKcal');
+            const inpProt = document.getElementById('oralProt');
+            const inpCHO = document.getElementById('oralCHO');
+            const inpLip = document.getElementById('oralLip');
+            const inpWater = document.getElementById('oralWater');
+
+            const savedPct = (simOral && simOral.intake_percent !== undefined && simOral.intake_percent !== '') ? String(simOral.intake_percent) : '100';
+            if (pctSlider) pctSlider.value = savedPct;
+            if (pctBadge) pctBadge.innerText = savedPct + '%';
+
+            const hasSavedNumbers = !!(simOral && (
+                (simOral.kcal !== undefined && String(simOral.kcal).trim() !== '') ||
+                (simOral.prot !== undefined && String(simOral.prot).trim() !== '') ||
+                (simOral.cho !== undefined && String(simOral.cho).trim() !== '') ||
+                (simOral.lip !== undefined && String(simOral.lip).trim() !== '')
+            ));
+
+            let matchedDiet = 'custom';
+            if (simOral && simOral.diet_type && simOral.diet_type !== 'custom') {
+                matchedDiet = simOral.diet_type;
+            } else if (regimenStr && typeof window.matchOralDietFromRegimen === 'function') {
+                matchedDiet = window.matchOralDietFromRegimen(regimenStr);
+            }
+
+            if (hasSavedNumbers) {
+                if (oralSelect) oralSelect.value = (simOral.diet_type && ORAL_PRESETS[simOral.diet_type]) ? simOral.diet_type : (matchedDiet || 'custom');
+                if (inpKcal) inpKcal.value = simOral.kcal ?? '';
+                if (inpProt) inpProt.value = simOral.prot ?? '';
+                if (inpCHO) inpCHO.value = simOral.cho ?? '';
+                if (inpLip) inpLip.value = simOral.lip ?? '';
+                if (inpWater) inpWater.value = simOral.water ?? '';
+            } else if (matchedDiet && matchedDiet !== 'custom' && typeof ORAL_PRESETS !== 'undefined' && ORAL_PRESETS[matchedDiet]) {
+                if (oralSelect) oralSelect.value = matchedDiet;
+                const preset = ORAL_PRESETS[matchedDiet];
+                const pctFactor = (parseFloat(savedPct) || 100) / 100;
+                if (inpKcal) inpKcal.value = Math.round(preset.kcal * pctFactor);
+                if (inpProt) inpProt.value = (preset.prot * pctFactor).toFixed(1);
+                if (inpCHO) inpCHO.value = (preset.cho * pctFactor).toFixed(1);
+                if (inpLip) inpLip.value = (preset.lip * pctFactor).toFixed(1);
+                if (inpWater) inpWater.value = simOral?.water ?? '';
+            } else {
+                if (oralSelect) oralSelect.value = 'custom';
+                if (inpKcal) inpKcal.value = '';
+                if (inpProt) inpProt.value = '';
+                if (inpCHO) inpCHO.value = '';
+                if (inpLip) inpLip.value = '';
+                if (inpWater) inpWater.value = simOral?.water ?? '';
+            }
+        };
+
         // Restore goals if exist
+        const nonOralSimInputs = ['formulaSelect', 'volume', 'dilution', 'modNessucar', 'modMCT', 'modEnterex', 'modBanatrol', 'modProteinex', 'modFresubin', 'ivVolume'];
         if (data.metadata && data.metadata.simulator) {
             const sim = data.metadata.simulator;
-            // Clear current simulator inputs first
-            const simInputs = ['formulaSelect', 'volume', 'dilution', 'modNessucar', 'modMCT', 'modEnterex', 'modBanatrol', 'modProteinex', 'modFresubin', 'oralKcal', 'oralProt', 'oralCHO', 'oralLip', 'oralWater', 'ivVolume'];
-            simInputs.forEach(id => { const el = document.getElementById(id); if(el) el.value = ''; });
+            // Clear current non-oral simulator inputs first
+            nonOralSimInputs.forEach(id => { const el = document.getElementById(id); if(el) el.value = ''; });
             if(document.getElementById('ivType')) document.getElementById('ivType').value = 'none';
 
             if (sim.macro_mode) {
@@ -2702,13 +2722,7 @@ window.loadPatient = async (id) => {
                     if (el) el.value = sim.modules[m];
                 });
             }
-            if (sim.oral) {
-                document.getElementById('oralKcal').value = sim.oral.kcal || '';
-                document.getElementById('oralProt').value = sim.oral.prot || '';
-                document.getElementById('oralCHO').value = sim.oral.cho || '';
-                document.getElementById('oralLip').value = sim.oral.lip || '';
-                document.getElementById('oralWater').value = sim.oral.water || '';
-            }
+            applyLoadedOralIntake(sim.oral, data.metadata?.regimen);
             if (sim.iv) {
                 document.getElementById('ivType').value = sim.iv.type || 'none';
                 document.getElementById('ivVolume').value = sim.iv.volume || '';
@@ -2717,10 +2731,10 @@ window.loadPatient = async (id) => {
             if (typeof updateMacroGoals === 'function') updateMacroGoals();
             runSimulation(); 
         } else {
-            // If no simulator metadata, clear inputs anyway
-            const simInputs = ['formulaSelect', 'volume', 'dilution', 'modNessucar', 'modMCT', 'modEnterex', 'modBanatrol', 'modProteinex', 'modFresubin', 'oralKcal', 'oralProt', 'oralCHO', 'oralLip', 'oralWater', 'ivVolume'];
-            simInputs.forEach(id => { const el = document.getElementById(id); if(el) el.value = ''; });
+            // If no simulator metadata (e.g. newly pasted from Dietools), clear enteral/IV inputs but preserve auto-populated oral diet
+            nonOralSimInputs.forEach(id => { const el = document.getElementById(id); if(el) el.value = ''; });
             if(document.getElementById('ivType')) document.getElementById('ivType').value = 'none';
+            applyLoadedOralIntake(null, data.metadata?.regimen);
             runSimulation();
         }
 
@@ -4690,6 +4704,90 @@ const ORAL_PRESETS = {
     cero: { kcal: 0, prot: 0, cho: 0, lip: 0 }
 };
 
+window.matchOralDietFromRegimen = (regimenStr) => {
+    if (!regimenStr) return 'custom';
+    const norm = String(regimenStr)
+        .normalize("NFD")
+        .replace(/[\u0300-\u036f]/g, "")
+        .toLowerCase()
+        .trim();
+
+    if (!norm) return 'custom';
+
+    // 1. Specific combinations & clinical abbreviations (accent-insensitive)
+    if ((norm.includes('papilla') && (norm.includes('diabet') || norm.includes('hipogl') || norm.includes('hpgl'))) || norm.includes('chandi') || (norm.includes('chancado') && norm.includes('diabet'))) {
+        return 'papilla_diabetico';
+    }
+    if ((norm.includes('papilla') && norm.includes('livian')) || norm.includes('papli')) {
+        return 'papilla_liviana';
+    }
+    if (norm.includes('papilla')) {
+        return 'papilla';
+    }
+    if ((norm.includes('isogluc') || norm.includes('iso gluc') || norm.includes('isogl')) && norm.includes('200')) {
+        return 'isoglucidico_200';
+    }
+    if (norm.includes('isogluc') || norm.includes('iso gluc') || norm.includes('isogl')) {
+        return 'isoglucidico_160';
+    }
+    if (norm.includes('hipogluc') || norm.includes('hpgl') || norm.includes('diabet')) {
+        return 'hipoglucidico';
+    }
+    if (norm.includes('hiperprot') || norm.includes('hpprt')) {
+        return 'hyperproteico';
+    }
+    if (norm.includes('hipercal')) {
+        return 'hypercalorico';
+    }
+    if (norm.includes('hipocal')) {
+        return 'hipocalorico';
+    }
+    if (norm.includes('hipoprot')) {
+        return 'hipoproteico';
+    }
+    if (norm.includes('hiposod') || norm.includes('hpsd')) {
+        return 'hiposodico';
+    }
+    if (norm.includes('sin resid') || norm.includes('sres')) {
+        return 'blando_sin_residuos';
+    }
+    if (norm.includes('blando') || norm.includes('blanda')) {
+        return 'blando';
+    }
+    if (norm.includes('chanli') || norm.includes('livian') || /\bliv\b/.test(norm)) {
+        return 'liviano';
+    }
+    if (norm.includes('cero') || norm.includes('regce') || norm.includes('ayuno') || /regimen\s*0\b/.test(norm)) {
+        return 'cero';
+    }
+    if (norm.includes('liquid') || norm.includes('liqfr')) {
+        return 'liquido';
+    }
+    if (norm.includes('comun') || norm.includes('normal') || /\bcom\b/.test(norm)) {
+        return 'comun';
+    }
+
+    // 2. Fallback: accent-insensitive comparison against <select id="oralDietType"> options
+    const oralSelect = document.getElementById('oralDietType');
+    if (oralSelect) {
+        for (let i = 0; i < oralSelect.options.length; i++) {
+            const optVal = oralSelect.options[i].value;
+            if (optVal === 'custom') continue;
+            const optNorm = oralSelect.options[i].text
+                .normalize("NFD")
+                .replace(/[\u0300-\u036f]/g, "")
+                .replace(/\s*\(\d+\s*kcal\)/i, '')
+                .toLowerCase()
+                .trim();
+            if (optNorm && (norm.includes(optNorm) || optNorm.includes(norm))) {
+                return optVal;
+            }
+        }
+    }
+
+    return 'custom';
+};
+
 window.detectFeedingRoute = () => {
     const viaSel = document.getElementById('viaAlimentacionSelect')?.value;
     if (viaSel && viaSel !== 'auto') {
@@ -5814,6 +5912,13 @@ async function resetPatientForm(skipConfirm = false, silent = false) {
 
     const ivTypeEl = document.getElementById('ivType');
     if (ivTypeEl) ivTypeEl.value = 'none';
+
+    const oralDietEl = document.getElementById('oralDietType');
+    if (oralDietEl) oralDietEl.value = 'custom';
+    const oralPctEl = document.getElementById('oralIntakePercent');
+    if (oralPctEl) oralPctEl.value = '100';
+    const oralPctBadge = document.getElementById('oralIntakePercentBadge');
+    if (oralPctBadge) oralPctBadge.innerText = '100%';
 
     // 3. Assessment Inputs
     const assessIds = [
@@ -10161,23 +10266,29 @@ function parseDietoolsOCRText(ocrText, bedsList) {
                 if (wordsM) name = wordsM[1].trim();
             }
 
-            // Extract regimen
+            // Extract regimen (accent-insensitive & aligned with ORAL_PRESETS)
+            const normLine = line.normalize("NFD").replace(/[\u0300-\u036f]/g, "");
             let regimen = '';
-            if (/HPGL|HIPOGLUCIDICA/i.test(line)) regimen = 'Dieta Hipoglucídica';
-            else if (/HPPRT|HIPERPROTEICA/i.test(line)) regimen = 'Dieta Hiperproteica';
-            else if (/CHANLI|CHANCADO LIVIANO/i.test(line)) regimen = 'Chancado Liviano';
-            else if (/CHANDI|CHANCADO DIABETICO/i.test(line)) regimen = 'Chancado Diabético';
-            else if (/PAPLI|PAPILLA/i.test(line)) regimen = 'Papilla Liviana';
-            else if (/HIPOSODICA|HPSD/i.test(line)) regimen = 'Dieta Hiposódica';
-            else if (/REGCE|REGIMEN CERO/i.test(line)) regimen = 'Régimen Cero';
-            else if (/LIQFR|LIQUIDA FRIA/i.test(line)) regimen = 'Dieta Líquida Fría';
-            else if (/LIV|LIVIANA/i.test(line)) regimen = 'Dieta Liviana';
-            else if (/BLANDA/i.test(line)) regimen = 'Dieta Blanda';
-            else if (/ISOGL|ISOGLUCIDICO/i.test(line)) regimen = 'Isoglucídico';
-            else if (/SRES|SIN RESIDUO/i.test(line)) regimen = 'Sin Residuo';
-            else if (/COM|COMUN|NORMAL/i.test(line)) regimen = 'Dieta Común';
+            if (/CHANDI|CHANCADO\s+DIABETIC|PAPILLA\s+DIABETIC/i.test(normLine)) regimen = 'Papilla Diabético';
+            else if (/PAPLI|PAPILLA\s+LIVIAN/i.test(normLine)) regimen = 'Papilla Liviana';
+            else if (/PAPILLA/i.test(normLine)) regimen = 'Papilla común';
+            else if (/ISOGL.*200|ISO\s*GLUCIDIC.*200/i.test(normLine)) regimen = 'Iso Glucídico 200';
+            else if (/ISOGL|ISO\s*GLUCIDIC/i.test(normLine)) regimen = 'Iso Glucídico 160';
+            else if (/HPGL|HIPOGLUCIDIC/i.test(normLine)) regimen = 'Hipoglucídico';
+            else if (/HPPRT|HIPERPROTEIC/i.test(normLine)) regimen = 'Hiperproteico';
+            else if (/HIPERCALORIC/i.test(normLine)) regimen = 'Hipercalórico';
+            else if (/HIPOCALORIC/i.test(normLine)) regimen = 'Hipocalórico';
+            else if (/HIPOPROTEIC/i.test(normLine)) regimen = 'Hipoproteico';
+            else if (/CHANLI|CHANCADO\s+LIVIAN/i.test(normLine)) regimen = 'Liviano';
+            else if (/HIPOSODIC|HPSD/i.test(normLine)) regimen = 'Hiposódico';
+            else if (/REGCE|REGIMEN\s+CERO|AYUNO/i.test(normLine)) regimen = 'Régimen Cero';
+            else if (/LIQFR|LIQUID/i.test(normLine)) regimen = 'Líquido';
+            else if (/SRES|SIN\s+RESIDUO/i.test(normLine)) regimen = 'Blando sin Residuos';
+            else if (/\bLIV\b|LIVIAN/i.test(normLine)) regimen = 'Liviano';
+            else if (/BLAND[OA]/i.test(normLine)) regimen = 'Blando común';
+            else if (/\bCOM\b|COMUN|NORMAL/i.test(normLine)) regimen = 'Común / Normal';
 
-            const isDM = /DIABÉTICO|DIABETICO|HPGL|HIPOGLUCIDICA|CHANDI|ISOGL/i.test(line);
+            const isDM = /DIABETIC|HPGL|HIPOGLUCIDIC|CHANDI|ISOGL/i.test(normLine);
 
             let obsList = [];
             if (line.includes('NO LECHE')) obsList.push('NO LECHE');
