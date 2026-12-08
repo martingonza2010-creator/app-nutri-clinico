@@ -13475,12 +13475,11 @@ window.syncFromCloudOnFocus = async () => {
                 const cloudSavedAt = dbP.metadata?._last_saved_at;
                 const localLoadedAt = AppState.patient._loadedSavedAt;
                 if (cloudSavedAt && (!localLoadedAt || new Date(cloudSavedAt).getTime() > new Date(localLoadedAt).getTime())) {
-                    if (AppState.patient._lastPromptedCloudAt !== cloudSavedAt) {
-                        AppState.patient._lastPromptedCloudAt = cloudSavedAt;
-                        const reload = confirm(`☁️ La ficha de "${dbP.nombre || 'este paciente'}" fue actualizada recientemente desde otro dispositivo (celular o colega).\n\n¿Deseas cargar los últimos datos guardados ahora para no sobrescribirlos?`);
-                        if (reload && typeof window.loadPatient === 'function') {
-                            await window.loadPatient(pid);
-                            showToast("☁️ Ficha actualizada con los últimos cambios de la nube.");
+                    if (typeof window.loadPatient === 'function') {
+                        const activeTab = document.querySelector('.app-tab.active')?.dataset?.view || null;
+                        await window.loadPatient(pid);
+                        if (activeTab && activeTab !== 'dashboard' && typeof window.switchAppView === 'function') {
+                            window.switchAppView(activeTab);
                         }
                     }
                 }
