@@ -2993,3 +2993,12 @@ textarea {
 #main-app.quick-eval-mode .quick-eval-only {
     display: inline-flex !important;
 }
+
+@keyframes curveDotPulse {
+    0% { box-shadow: 0 0 0 2px rgba(231, 76, 60, 0.55), 0 2px 6px rgba(0, 0, 0, 0.45); }
+    70% { box-shadow: 0 0 0 9px rgba(231, 76, 60, 0), 0 2px 6px rgba(0, 0, 0, 0.45); }
+    100% { box-shadow: 0 0 0 2px rgba(231, 76, 60, 0), 0 2px 6px rgba(0, 0, 0, 0.45); }
+}
+.curve-red-dot {
+    animation: curveDotPulse 1.8s infinite;
+}

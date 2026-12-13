@@ -2841,11 +2841,11 @@ function calculateRequirements() {
     if (!nombreEl || !edadEl || !pesoEl || !estaturaEl || !actividadEl || !sexoEl) return;
 
     p.nombre = nombreEl.value;
-    p.edad = parseFloat(edadEl.value) || 0;
-    p.peso = parseFloat(pesoEl.value) || 0;
+    p.edad = parseFloat(String(edadEl.value || '').replace(',', '.')) || 0;
+    p.peso = parseFloat(String(pesoEl.value || '').replace(',', '.')) || 0;
     
-    // Normalize height/estatura: if entered in cm (e.g. > 3), convert to meters
-    const rawEst = parseFloat(estaturaEl.value) || 0;
+    // Normalize height/estatura: soporta coma decimal y convierte cm a metros si > 3
+    const rawEst = parseFloat(String(estaturaEl.value || '').replace(',', '.')) || 0;
     p.estatura = rawEst > 3 ? rawEst / 100 : rawEst;
     
     p.actividad = parseFloat(actividadEl.value) || 1.0;
@@ -2855,11 +2855,13 @@ function calculateRequirements() {
 
     p.type = document.querySelector('input[name="patientType"]:checked')?.value || 'adult';
 
-    // Freshly calculate BMI so Z-scores use the updated value immediately
+    // Freshly calculate BMI (y resetear a 0 si falta peso o talla para evitar IMC obsoleto)
     if (p.peso > 0 && p.estatura > 0) {
         const ampFactor = window.calcAmputations ? window.calcAmputations() : 0;
         const bmiWeight = ampFactor > 0 ? (p.peso / ((100 - ampFactor) / 100)) : p.peso;
         p.bmi = bmiWeight / (p.estatura * p.estatura);
+    } else {
+        p.bmi = 0;
     }
 
     // Pediatric Z-Score Execution Engine
@@ -2869,22 +2871,32 @@ function calculateRequirements() {
     let rawPesoIdeal = 0;
 
     if (p.type === 'pediatric' || p.type === 'neonate') {
-        const y = (p.evalParts || p.ageParts || {}).y || 0;
-        let m = p.exactMonths || 0;
-        const d = (p.evalParts || p.ageParts || {}).d || 0;
+        const useCorrIdeal = document.getElementById('chkUseCorrectedAge')?.checked && p.exactMonthsCorr !== undefined && p.type === 'pediatric';
+        const partsIdeal = useCorrIdeal
+            ? (p.evalPartsCorr || p.agePartsCorr || { y: 0, m: 0, d: 0 })
+            : (p.evalParts || p.ageParts || { y: 0, m: 0, d: 0 });
+        const y = partsIdeal.y || 0;
+        const subM = partsIdeal.m || 0;
+        const d = partsIdeal.d || 0;
+        let m = useCorrIdeal ? p.exactMonthsCorr : (p.exactMonths || 0);
+        if (m < 0) m = 0;
         const cm = p.estatura > 3 ? p.estatura : p.estatura * 100;
 
-        const isUnderOne = (y === 0 && (m < 11 || (m === 11 && d <= 14)));
+        const isUnderOne = (y === 0 && (subM < 11 || (subM === 11 && d <= 14)));
         let zWFH = null;
         if (cm > 0 && p.peso > 0) {
             zWFH = getZScore('wfh', cm, p.sexo, p.peso);
         }
 
         let methodText = "";
+        const hasPedAge = p.exactMonths !== undefined || p.edad > 0;
         if (p.type === 'neonate') {
             rawPesoIdeal = 0; // Do not calculate/show ideal weight for neonates
             methodText = "";
-        } else if (y > 5 || (y === 5 && m >= 1)) {
+        } else if (!hasPedAge) {
+            rawPesoIdeal = 0;
+            methodText = "";
+        } else if (y > 5 || (y === 5 && subM >= 1)) {
             // Niños mayores > 5 años y Adolescentes: Mediana del IMC/E
             const medianBMI = getLMSMedian('bmi', m, p.sexo);
             if (medianBMI && p.estatura > 0) {
@@ -3108,7 +3120,8 @@ function calculateRequirements() {
     // Call waist evaluation for all patient types
     if (window.evaluateWaist) window.evaluateWaist();
 
-    if (p.peso > 0 && p.edad > 0) {
+    const hasValidAgeForCalc = p.edad > 0 || p.type === 'neonate' || (p.type === 'pediatric' && (p.exactMonths !== undefined || Boolean(document.getElementById('fechaNacimiento')?.value)));
+    if (p.peso > 0 && hasValidAgeForCalc) {
         // --- Peso de Cálculo Metabólico ---
         let w = p.peso;
         const selCalculo = document.getElementById('pesoCalculoSelect')?.value;
@@ -3269,6 +3282,14 @@ function calculateRequirements() {
     }
     if (typeof window.calculateWeightLoss === 'function') {
         window.calculateWeightLoss();
+    }
+
+    // Re-graficar punto rojo en la curva activa si hay una curva abierta
+    if (window._activeCurveType && (p.type === 'pediatric' || p.type === 'neonate')) {
+        const stage = document.getElementById('curveStage');
+        if (stage && stage.style.display !== 'none' && typeof window.showCurve === 'function') {
+            window.showCurve(window._activeCurveType, true);
+        }
     }
 }
 
@@ -3486,11 +3507,26 @@ window.calculatePediatricAge = () => {
     const fn = document.getElementById('fechaNacimiento').value;
     const birth = parseSpanishDate(fn);
     if (!birth) {
-        // If birth date is not entered or invalid, hide panels
+        // Limpiar estado de edad obsoleto al borrar fecha de nacimiento
+        delete AppState.patient.exactMonths;
+        delete AppState.patient.exactMonthsDecimal;
+        delete AppState.patient.exactMonthsCorr;
+        delete AppState.patient.exactMonthsCorrDecimal;
+        delete AppState.patient.ageParts;
+        delete AppState.patient.evalParts;
+        delete AppState.patient.agePartsCorr;
+        delete AppState.patient.evalPartsCorr;
+        const lblAge = document.getElementById('lblExactAge');
+        if (lblAge) lblAge.innerHTML = '--';
+        const edadInp = document.getElementById('edad');
+        if (edadInp && (AppState.patient.type === 'pediatric' || AppState.patient.type === 'neonate')) {
+            edadInp.value = '';
+        }
         const panelPeds = document.getElementById('pedsPrematurityPanel');
         if (panelPeds) panelPeds.style.display = 'none';
         const panelNeo = document.getElementById('neonateCorrectedAgePanel');
         if (panelNeo) panelNeo.style.display = 'none';
+        calculateRequirements();
         return;
     }
 
@@ -3552,6 +3588,7 @@ window.calculatePediatricAge = () => {
     }
 
     AppState.patient.exactMonths = evalMonths;
+    AppState.patient.exactMonthsDecimal = Math.max(0, totalMonths + (days / 30.4375));
     AppState.patient.ageParts = { y: years, m: months, d: days };
     AppState.patient.evalParts = { y: evalY, m: evalM, d: days };
 
@@ -3611,6 +3648,7 @@ window.calculatePediatricAge = () => {
                 }
 
                 AppState.patient.exactMonthsCorr = evalMonthsCorr;
+                AppState.patient.exactMonthsCorrDecimal = Math.max(0, correctedDays / 30.4375);
                 AppState.patient.agePartsCorr = { y: corrY, m: corrM, d: corrD };
                 AppState.patient.evalPartsCorr = { y: corrEvalY, m: corrEvalM, d: corrD };
             }
@@ -3740,6 +3778,9 @@ function getLMSMedian(indicator, keyVal, sexo) {
             }
         }
     } else {
+        const minK = table[0].k;
+        const maxK = table[table.length - 1].k;
+        if (keyVal < minK - 0.5 || keyVal > maxK + 0.5) return null;
         let closest = table[0];
         let minDiff = 9999;
         for (let r of table) {
@@ -3821,6 +3862,10 @@ function getZScore(indicator, keyVal, sexo, obs) {
             }
         }
     } else {
+        // Validar rango oficial MINSAL para no extrapolar edades/tallas fuera de tabla
+        const minK = table[0].k;
+        const maxK = table[table.length - 1].k;
+        if (keyVal < minK - 0.5 || keyVal > maxK + 0.5) return null;
         // Búsqueda de hito más cercano para MINSAL (base densa)
         let closest = table[0];
         let minDiff = 9999;
@@ -3908,38 +3953,39 @@ function renderPediatricZScores() {
     let ccBadge = window.evaluateWaist ? window.evaluateWaist(makeBadge) : '';
 
     if (p.type === 'neonate') {
-        const semNac = parseInt(document.getElementById('egSemanas').value) || 0;
-        const diasNac = parseInt(document.getElementById('egDias').value) || 0;
+        const semNac = parseInt(document.getElementById('egSemanas')?.value) || 0;
+        const diasNac = parseInt(document.getElementById('egDias')?.value) || 0;
         
         let agePostnatalDays = 0;
-        const fn = document.getElementById('fechaNacimiento').value;
+        const fn = document.getElementById('fechaNacimiento')?.value || '';
         const birth = parseSpanishDate(fn);
         if (birth) {
             const now = new Date();
             now.setHours(0,0,0,0);
-            agePostnatalDays = Math.floor(Math.abs(now - birth) / (1000 * 60 * 60 * 24));
+            agePostnatalDays = Math.max(0, Math.floor((now - birth) / (1000 * 60 * 60 * 24)));
         }
         
-        const totalDays = (semNac * 7) + diasNac + agePostnatalDays;
-        let sem = Math.floor(totalDays / 7);
-        if (sem < 24) sem = 24;
-        if (sem > 42) sem = 42;
+        const hasEG = semNac > 0;
+        const totalDays = hasEG ? ((semNac * 7) + diasNac + agePostnatalDays) : 0;
+        let sem = hasEG ? Math.floor(totalDays / 7) : 0;
+        const semClamped = sem > 42 ? 42 : sem;
         
-        const wGrams = p.peso * 1000;
+        const wGrams = p.peso > 25 ? p.peso : (p.peso * 1000);
         const cm = p.estatura > 3 ? p.estatura : p.estatura * 100;
 
-        let clasD = 'Sin Datos';
+        let clasD = hasEG ? 'Sin Datos' : 'Falta EG al nacer';
         let clasColor = '#95a5a6';
         let ipDiag = null;
         let isPeg = false;
 
-        let clasTalla = 'Sin Datos';
+        let clasTalla = hasEG ? 'Sin Datos' : 'Falta EG';
         let clasTallaColor = '#95a5a6';
-        let clasPC = 'Sin Datos';
+        let clasPC = hasEG ? 'Sin Datos' : 'Falta EG';
         let clasPCColor = '#95a5a6';
-        const pcInput = parseFloat(document.getElementById('pcefalico')?.value) || 0;
+        const pcInput = parseFloat(String(document.getElementById('pcefalico')?.value || '').replace(',', '.')) || 0;
 
-        if (sem >= 24 && sem <= 42 && window.PITTALUGA_DATA) {
+        if (hasEG && semClamped >= 24 && semClamped <= 42 && window.PITTALUGA_DATA) {
+            sem = semClamped;
             // Peso / EG
             if (p.peso > 0) {
                 const wRefs = window.PITTALUGA_DATA.peso[sem];
@@ -4015,7 +4061,7 @@ function renderPediatricZScores() {
 
         let printClas = clasD;
         if (ipDiag !== null) {
-            printClas = `<div style="line-height:1.2;"><b>${clasD}</b><br><span style="font-size:0.6rem; color:#fff; background:rgba(0,0,0,0.2); padding:2px 4px; border-radius:4px;">${ipDiag}</span></div>`;
+            printClas = `<div style="line-height:1.25;"><b>${clasD}</b><br><span style="font-size:0.62rem; color:${clasColor}; background:${clasColor}18; border:1px solid ${clasColor}40; padding:1px 5px; border-radius:4px; display:inline-block; margin-top:2px;">${ipDiag}</span></div>`;
         }
         html += makeBadge('Peso / EG (Pittaluga)', null, printClas, clasColor);
 
@@ -4085,34 +4131,45 @@ function renderPediatricZScores() {
         let diagWeight = '';
         let diagWColor = '#888';
 
+        const hasPedAgeData = p.exactMonths !== undefined || p.exactMonthsCorr !== undefined;
         let evaluatedBy = '';
-        if (isUnderOne) {
-            const zPT = (zWFH !== null && !isNaN(zWFH)) ? zWFH : null;
-            if (zPT !== null && zPT >= 0.94) {
-                evaluatedBy = ' [Evaluado por P/T]';
-                if (zPT >= 1.94) { diagWeight = 'Obesidad'; diagWColor = '#c0392b'; }
-                else { diagWeight = 'Sobrepeso'; diagWColor = '#f39c12'; }
+        if (hasPedAgeData && p.peso > 0) {
+            if (isUnderOne) {
+                const zPT = (zWFH !== null && !isNaN(zWFH)) ? zWFH : null;
+                if (zPT !== null && zPT >= 0.94) {
+                    evaluatedBy = ' [Evaluado por P/T]';
+                    if (zPT >= 1.94) { diagWeight = 'Obesidad'; diagWColor = '#c0392b'; }
+                    else { diagWeight = 'Sobrepeso'; diagWColor = '#f39c12'; }
+                } else if (zWFA !== null && !isNaN(zWFA)) {
+                    evaluatedBy = ' [Evaluado por P/E]';
+                    if (zWFA <= -1.94) { diagWeight = 'Desnutrición'; diagWColor = '#c0392b'; }
+                    else if (zWFA <= -0.94) { diagWeight = 'Riesgo de Desnutrir'; diagWColor = '#e67e22'; }
+                    else { diagWeight = 'Normal o Eutrófico'; diagWColor = '#27ae60'; }
+                }
+            } else if (isOneToFive) {
+                if (zWFH !== null && !isNaN(zWFH)) {
+                    evaluatedBy = ' [Evaluado por P/T]';
+                    if (zWFH <= -1.94) { diagWeight = 'Desnutrición'; diagWColor = '#c0392b'; }
+                    else if (zWFH <= -0.94) { diagWeight = 'Riesgo de Desnutrir'; diagWColor = '#e67e22'; }
+                    else if (zWFH >= 1.94) { diagWeight = 'Obesidad'; diagWColor = '#c0392b'; }
+                    else if (zWFH >= 0.94) { diagWeight = 'Sobrepeso'; diagWColor = '#f39c12'; }
+                    else { diagWeight = 'Normal o Eutrófico'; diagWColor = '#27ae60'; }
+                } else {
+                    evaluatedBy = ' [Falta talla válida (45-120 cm) para P/T]';
+                }
             } else {
-                evaluatedBy = ' [Evaluado por P/E]';
-                if (zWFA <= -1.94) { diagWeight = 'Desnutrición'; diagWColor = '#c0392b'; }
-                else if (zWFA <= -0.94) { diagWeight = 'Riesgo de Desnutrir'; diagWColor = '#e67e22'; }
-                else { diagWeight = 'Normal o Eutrófico'; diagWColor = '#27ae60'; }
+                if (zBMI !== null && !isNaN(zBMI)) {
+                    evaluatedBy = ' [Evaluado por IMC/E]';
+                    if (zBMI <= -1.94) { diagWeight = 'Desnutrición'; diagWColor = '#c0392b'; }
+                    else if (zBMI <= -0.94) { diagWeight = 'Riesgo de Desnutrir'; diagWColor = '#e67e22'; }
+                    else if (zBMI >= 2.94) { diagWeight = 'Obesidad Severa'; diagWColor = '#8e44ad'; }
+                    else if (zBMI >= 1.94) { diagWeight = 'Obesidad'; diagWColor = '#c0392b'; }
+                    else if (zBMI >= 0.94) { diagWeight = 'Sobrepeso'; diagWColor = '#f39c12'; }
+                    else { diagWeight = 'Normal o Eutrófico'; diagWColor = '#27ae60'; }
+                } else {
+                    evaluatedBy = ' [Falta talla para IMC/E]';
+                }
             }
-        } else if (isOneToFive) {
-            evaluatedBy = ' [Evaluado por P/T]';
-            if (zWFH <= -1.94) { diagWeight = 'Desnutrición'; diagWColor = '#c0392b'; }
-            else if (zWFH <= -0.94) { diagWeight = 'Riesgo de Desnutrir'; diagWColor = '#e67e22'; }
-            else if (zWFH >= 1.94) { diagWeight = 'Obesidad'; diagWColor = '#c0392b'; }
-            else if (zWFH >= 0.94) { diagWeight = 'Sobrepeso'; diagWColor = '#f39c12'; }
-            else { diagWeight = 'Normal o Eutrófico'; diagWColor = '#27ae60'; }
-        } else {
-            evaluatedBy = ' [Evaluado por IMC/E]';
-            if (zBMI <= -1.94) { diagWeight = 'Desnutrición'; diagWColor = '#c0392b'; }
-            else if (zBMI <= -0.94) { diagWeight = 'Riesgo de Desnutrir'; diagWColor = '#e67e22'; }
-            else if (zBMI >= 2.94) { diagWeight = 'Obesidad Severa'; diagWColor = '#8e44ad'; }
-            else if (zBMI >= 1.94) { diagWeight = 'Obesidad'; diagWColor = '#c0392b'; }
-            else if (zBMI >= 0.94) { diagWeight = 'Sobrepeso'; diagWColor = '#f39c12'; }
-            else { diagWeight = 'Normal o Eutrófico'; diagWColor = '#27ae60'; }
         }
 
         let diagHeight = '';
@@ -4127,10 +4184,10 @@ function renderPediatricZScores() {
         p.diagWeight = diagWeight;
         p.diagHeight = diagHeight;
 
-        html += makeBadge('P/E (Peso/Edad)', zWFA);
-        html += makeBadge('T/E (Talla/Edad)', zHFA);
-        if (m <= 60 && zWFH !== null && !isNaN(zWFH)) html += makeBadge('P/T (Peso/Talla)', zWFH);
-        if (m > 60 && zBMI !== null && !isNaN(zBMI)) html += makeBadge('IMC/E', zBMI);
+        if (hasPedAgeData && m <= 120 && zWFA !== null && !isNaN(zWFA)) html += makeBadge('P/E (Peso/Edad)', zWFA);
+        if (hasPedAgeData && zHFA !== null && !isNaN(zHFA)) html += makeBadge('T/E (Talla/Edad)', zHFA);
+        if (hasPedAgeData && m <= 60 && zWFH !== null && !isNaN(zWFH)) html += makeBadge('P/T (Peso/Talla)', zWFH);
+        if (hasPedAgeData && m > 60 && zBMI !== null && !isNaN(zBMI)) html += makeBadge('IMC/E', zBMI);
         html += ccBadge;
 
         if (diagWeight || diagHeight) {
@@ -4234,9 +4291,9 @@ function renderPediatricZScores() {
         }
     }
 
-    // NEW V3.95: Neuro Classifier (Head Circumference)
-    const pcInput = parseFloat(document.getElementById('pcefalico')?.value) || 0;
-    if (pcInput > 0) {
+    // NEW V3.95: Neuro Classifier (Head Circumference - solo Pediátrico OMS; Neonato usa Pittaluga PC/EG)
+    const pcInput = parseFloat(String(document.getElementById('pcefalico')?.value || '').replace(',', '.')) || 0;
+    if (pcInput > 0 && p.type === 'pediatric') {
         const zHC = getZScore('hc', m, p.sexo, pcInput);
         if (zHC !== null && !isNaN(zHC)) {
             let diag = '';
@@ -5864,9 +5921,25 @@ function clearAllInputsForMode(mode) {
         'mediaenv', 'envcomp', 'edemaGrade', 'diagPES', 'diagnosticoPES',
         'residuo', 'diarrea', 'distension', 'accesoTipo', 'accesoFecha',
         'goalProtKg', 'goalCHOKg', 'goalLipKg', 'valNUU', 'valNFactor',
-        'altrodilla', 'cpantorrilla', 'pcefalico', 'gestacional_nacimiento_semanas', 
-        'gestacional_nacimiento_dias'
+        'altrodilla', 'cpantorrilla', 'pcefalico',
+        'fechaNacimiento', 'egSemanasPeds', 'egDiasPeds', 'egSemanas', 'egDias',
+        'pesoAnterior', 'diasMedicion', 'specialCondition'
     ];
+    const lblExactAgeClear = document.getElementById('lblExactAge');
+    if (lblExactAgeClear) lblExactAgeClear.innerHTML = '--';
+    const zGridClear = document.getElementById('zscoreGrid');
+    if (zGridClear) zGridClear.innerHTML = '';
+    const premPanelClear = document.getElementById('pedsPrematurityPanel');
+    if (premPanelClear) premPanelClear.style.display = 'none';
+    const neoPanelClear = document.getElementById('neonateCorrectedAgePanel');
+    if (neoPanelClear) neoPanelClear.style.display = 'none';
+    const curveStageClear = document.getElementById('curveStage');
+    const curvePhClear = document.getElementById('curveImagePlaceholder');
+    const curveLegClear = document.getElementById('curveStatusLegend');
+    if (curveStageClear) curveStageClear.style.display = 'none';
+    if (curvePhClear) curvePhClear.style.display = 'block';
+    if (curveLegClear) curveLegClear.style.display = 'none';
+    window._activeCurveType = null;
 
     const patDM = document.getElementById('patologia_dm');
     if (patDM) patDM.checked = false;
@@ -6124,7 +6197,7 @@ function calcHydration() {
 
     // 3. Water Bar
     const bar = document.getElementById('hydBar');
-    const pct = Math.min((realVol / req) * 100, 100);
+    const pct = req > 0 ? Math.min((realVol / req) * 100, 100) : 0;
     bar.style.width = pct + "%";
     bar.style.background = (pct < 80) ? "#e67e22" : (pct > 105) ? "#3498db" : "#27ae60";
 }
@@ -8297,22 +8370,24 @@ Hospital Regional de Antofagasta`;
             let fncStr = "--";
             let ecStr = "--";
             let egcStr = "--";
-            if (fnVal) {
-                const [fy, fm, fd] = fnVal.split('-').map(Number);
-                const bDate = new Date(fy, fm - 1, fd);
+            let semEvalPitt = semNacer;
+            const birthDateNeo = fnVal ? parseSpanishDate(fnVal) : null;
+            if (birthDateNeo) {
                 const today = new Date();
-                const diffMs = today.getTime() - bDate.getTime();
+                today.setHours(0, 0, 0, 0);
+                const diffMs = today.getTime() - birthDateNeo.getTime();
                 const diffDays = Math.max(0, Math.floor(diffMs / (24 * 60 * 60 * 1000)));
                 ecStr = `${diffDays} días`;
 
                 if (semNacer > 0) {
                     const termDays = ((40 - semNacer) * 7) - diasNacer;
-                    const fncDate = new Date(bDate.getTime() + (termDays * 24 * 60 * 60 * 1000));
+                    const fncDate = new Date(birthDateNeo.getTime() + (termDays * 24 * 60 * 60 * 1000));
                     fncStr = fncDate.toLocaleDateString('es-CL', { day: '2-digit', month: '2-digit', year: 'numeric' });
 
                     const totalDaysGestCorr = (semNacer * 7) + diasNacer + diffDays;
                     const semGestCorr = Math.floor(totalDaysGestCorr / 7);
                     const diasGestCorr = totalDaysGestCorr % 7;
+                    semEvalPitt = semGestCorr;
                     egcStr = `${semGestCorr} Sem${diasGestCorr > 0 ? ` + ${diasGestCorr} día${diasGestCorr !== 1 ? 's' : ''}` : ''}`;
                 }
             }
@@ -8321,31 +8396,32 @@ Hospital Regional de Antofagasta`;
             const wG = pesoFisico > 0 ? (pesoFisico < 10 ? Math.round(pesoFisico * 1000) : Math.round(pesoFisico)) : 0;
             const pesoKgNeo = pesoFisico > 0 ? (pesoFisico < 10 ? pesoFisico : pesoFisico / 1000) : 0;
             const tallaNeo = parseFloat(cm) > 0 ? cm : (tallaMt !== '--' ? Math.round(parseFloat(tallaMt) * 100) : 0);
-            const pcNeo = parseFloat(document.getElementById('pcefalico')?.value) || 0;
+            const pcNeo = parseFloat(String(document.getElementById('pcefalico')?.value || '').replace(',', '.')) || 0;
 
             const pnStr = p.pesoNacimiento || p.pn || (wG > 0 ? `${wG} gr` : '--');
             const tnStr = p.tallaNacimiento || p.tn || (tallaNeo > 0 ? `${tallaNeo} cm` : '--');
             const pcnStr = p.pcNacimiento || p.pcn || (pcNeo > 0 ? `${pcNeo} cm` : '--');
 
-            // Pittaluga indicators
+            // Pittaluga indicators (usa EG Corregida actual si ya tiene días de vida, o EG al nacer)
             let pittPesoStr = "--";
             let pittTallaStr = "--";
             let pittPcStr = "--";
-            if (semNacer >= 24 && semNacer <= 42 && window.PITTALUGA_DATA) {
-                const wRefs = window.PITTALUGA_DATA.peso ? window.PITTALUGA_DATA.peso[semNacer] : null;
+            if (semEvalPitt > 42) semEvalPitt = 42;
+            if (semEvalPitt >= 24 && semEvalPitt <= 42 && window.PITTALUGA_DATA) {
+                const wRefs = window.PITTALUGA_DATA.peso ? window.PITTALUGA_DATA.peso[semEvalPitt] : null;
                 if (wRefs && wG > 0) {
                     if (wG < wRefs.p3) pittPesoStr = "< Percentil 3";
                     else if (wG < wRefs.p10) pittPesoStr = "< Percentil 10";
                     else if (wG <= wRefs.p90) pittPesoStr = "Percentil 10 - 90";
                     else pittPesoStr = "> Percentil 90";
                 }
-                const tRefs = window.PITTALUGA_DATA.talla ? window.PITTALUGA_DATA.talla[semNacer] : null;
+                const tRefs = window.PITTALUGA_DATA.talla ? window.PITTALUGA_DATA.talla[semEvalPitt] : null;
                 if (tRefs && tallaNeo > 0) {
                     if (tallaNeo < tRefs.p10) pittTallaStr = "< Percentil 10";
                     else if (tallaNeo <= tRefs.p90) pittTallaStr = "Percentil 10 - 90";
                     else pittTallaStr = "> Percentil 90";
                 }
-                const pcRefs = window.PITTALUGA_DATA.pc ? window.PITTALUGA_DATA.pc[semNacer] : null;
+                const pcRefs = window.PITTALUGA_DATA.pc ? window.PITTALUGA_DATA.pc[semEvalPitt] : null;
                 if (pcRefs && pcNeo > 0) {
                     if (pcNeo < pcRefs.p10) pittPcStr = "< Percentil 10";
                     else if (pcNeo <= pcRefs.p90) pittPcStr = "Percentil 10 - 90";
@@ -9925,186 +10001,269 @@ window.initAnamnesisToggles = () => {
 
 
 
-// --- CURVAS DE CRECIMIENTO DINÁMICAS ---
-window.showCurve = function(type) {
+// --- CURVAS DE CRECIMIENTO DINÁMICAS (PUNTO ROJO BLINDADO + CALIBRACIÓN EXACTA) ---
+window._activeCurveType = null;
+
+window.showCurve = function(type, isAutoRefresh = false) {
     const area = document.getElementById('curveDisplayArea');
+    const stage = document.getElementById('curveStage');
     const placeholder = document.getElementById('curveImagePlaceholder');
+    const legend = document.getElementById('curveStatusLegend');
     const img = document.getElementById('curveImg');
     const dot = document.getElementById('curveDot');
     const dot2 = document.getElementById('curveDot2');
     
-    if(!area || !img || !placeholder || !dot) return;
-    
+    if (!area || !img || !placeholder || !dot) return;
+    window._activeCurveType = type;
+
     placeholder.style.display = 'none';
+    if (stage) stage.style.display = 'inline-block';
     img.style.display = 'block';
-    dot.style.display = 'none'; // hide until plotted
-    if (dot2) dot2.style.display = 'none'; // default hide dot2
-    
-    // Data extraction
-    const peso = parseFloat(String(document.getElementById('peso')?.value || '').replace(',', '.')) || 0;
+    dot.style.display = 'none';
+    if (dot2) dot2.style.display = 'none';
+
+    // 1. Extracción normalizada (soporta coma decimal y g vs kg)
+    const rawPeso = parseFloat(String(document.getElementById('peso')?.value || '').replace(',', '.')) || 0;
+    const isNeonateCurve = (type === 'pittaluga_peso' || type === 'pittaluga_talla_pc');
+    const pesoKg = (isNeonateCurve && rawPeso > 25) ? (rawPeso / 1000) : rawPeso;
+    const pesoGrams = (isNeonateCurve && rawPeso > 25) ? rawPeso : (rawPeso * 1000);
+
     const rawEstCurve = String(document.getElementById('estatura')?.value || '').replace(',', '.');
-    let talla = parseFloat(rawEstCurve) || 0; // en cm (could be entered in meters)
-    if (talla > 0 && talla <= 3) {
-        talla = talla * 100;
-    }
-    const pc = parseFloat(document.getElementById('pcefalico').value) || 0;
-    const sexo = document.getElementById('sexo').value || 'f';
-    
-    // Age calculation
-    let edadMeses = parseFloat(document.getElementById('edad').value) || 0; 
-    const fn = document.getElementById('fechaNacimiento').value;
-    let agePostnatalDays = 0;
-    
+    let talla = parseFloat(rawEstCurve) || 0;
+    if (talla > 0 && talla <= 3) talla = talla * 100;
+
+    const pc = parseFloat(String(document.getElementById('pcefalico')?.value || '').replace(',', '.')) || 0;
+    const sexo = document.getElementById('sexo')?.value || 'f';
+
+    // 2. Cálculo exacto de edad en meses decimales (respetando Edad Corregida en prematuros)
+    const fn = document.getElementById('fechaNacimiento')?.value || '';
     const birth = parseSpanishDate(fn);
+    const useCorrected = document.getElementById('chkUseCorrectedAge')?.checked;
+    let edadMeses = null;
+    let agePostnatalDays = 0;
+
     if (birth) {
         const now = new Date();
-        let months = (now.getFullYear() - birth.getFullYear()) * 12;
-        months -= birth.getMonth();
-        months += now.getMonth();
-        if (now.getDate() < birth.getDate()) months--;
-        if (months >= 0) edadMeses = months;
-        
-        agePostnatalDays = Math.floor(Math.abs(now - birth) / (1000 * 60 * 60 * 24));
+        now.setHours(0, 0, 0, 0);
+        agePostnatalDays = Math.max(0, Math.floor((now - birth) / (1000 * 60 * 60 * 24)));
+        if (useCorrected && AppState.patient?.exactMonthsCorrDecimal !== undefined && AppState.patient?.type === 'pediatric') {
+            edadMeses = AppState.patient.exactMonthsCorrDecimal;
+        } else {
+            edadMeses = agePostnatalDays / 30.4375;
+        }
+    } else if (AppState.patient?.exactMonthsDecimal !== undefined) {
+        edadMeses = (useCorrected && AppState.patient?.exactMonthsCorrDecimal !== undefined)
+            ? AppState.patient.exactMonthsCorrDecimal
+            : AppState.patient.exactMonthsDecimal;
+    } else {
+        // Si ingresó edad manual en #edad (en años), convertir a meses
+        const edadAnios = parseFloat(String(document.getElementById('edad')?.value || '').replace(',', '.'));
+        if (!isNaN(edadAnios) && edadAnios > 0) {
+            edadMeses = edadAnios * 12;
+        }
     }
 
-    // Neonatal Gestational Age corregida for curve X-axis
+    // 3. Edad Gestacional Corregida para curvas Pittaluga (Neonato)
     const semNac = parseInt(document.getElementById('egSemanas')?.value) || 0;
     const diasNac = parseInt(document.getElementById('egDias')?.value) || 0;
-    let egNeonatal = semNac + (diasNac / 7);
-    if (agePostnatalDays > 0) {
+    let egNeonatal = null;
+    if (semNac > 0) {
         egNeonatal = semNac + ((diasNac + agePostnatalDays) / 7);
     }
-    if (egNeonatal < 24) egNeonatal = 24;
-    if (egNeonatal > 42) egNeonatal = 42;
 
-    // IMC Calculation
+    // 4. IMC
     let imc = 0;
-    if (talla > 0 && peso > 0) {
-        imc = peso / Math.pow(talla / 100, 2);
+    if (talla > 0 && pesoKg > 0) {
+        imc = pesoKg / Math.pow(talla / 100, 2);
     }
 
-    // --- MAPA DE CALIBRACIÓN AVANZADA ---
-    // Estructura: curveMeta[type][sexo] es un array de rangos
     const curveMeta = {
         'pe': {
             'f': [
-                { minAge: 0, maxAge: 24, url: 'assets/curvas/pe_f_0_2.png', xValue: edadMeses, yValue: peso, xMin: 0, xMax: 24, yMin: 2, yMax: 17, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Meses', yName: 'Peso (kg)' },
-                { minAge: 24, maxAge: 60, url: 'assets/curvas/pe_f_2_5.png', xValue: edadMeses, yValue: peso, xMin: 24, xMax: 60, yMin: 8, yMax: 25, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Meses', yName: 'Peso (kg)' }
+                { minAge: 0, maxAge: 24, url: 'assets/curvas/pe_f_0_2.png', xValue: edadMeses, yValue: pesoKg, xMin: 0, xMax: 24, yMin: 2, yMax: 17, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Edad (meses)', yName: 'Peso (kg)' },
+                { minAge: 24, maxAge: 60, url: 'assets/curvas/pe_f_2_5.png', xValue: edadMeses, yValue: pesoKg, xMin: 24, xMax: 60, yMin: 8, yMax: 25, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Edad (meses)', yName: 'Peso (kg)' }
             ],
             'm': [
-                { minAge: 0, maxAge: 24, url: 'assets/curvas/pe_m_0_2.png', xValue: edadMeses, yValue: peso, xMin: 0, xMax: 24, yMin: 2, yMax: 17, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Meses', yName: 'Peso (kg)' },
-                { minAge: 24, maxAge: 60, url: 'assets/curvas/pe_m_2_5.png', xValue: edadMeses, yValue: peso, xMin: 24, xMax: 60, yMin: 8, yMax: 25, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Meses', yName: 'Peso (kg)' }
+                { minAge: 0, maxAge: 24, url: 'assets/curvas/pe_m_0_2.png', xValue: edadMeses, yValue: pesoKg, xMin: 0, xMax: 24, yMin: 2, yMax: 17, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Edad (meses)', yName: 'Peso (kg)' },
+                { minAge: 24, maxAge: 60, url: 'assets/curvas/pe_m_2_5.png', xValue: edadMeses, yValue: pesoKg, xMin: 24, xMax: 60, yMin: 8, yMax: 25, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Edad (meses)', yName: 'Peso (kg)' }
             ]
         },
         'te': {
             'f': [
-                { minAge: 0, maxAge: 24, url: 'assets/curvas/te_f_0_2.png', xValue: edadMeses, yValue: talla, xMin: 0, xMax: 24, yMin: 45, yMax: 95, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Meses', yName: 'Talla (cm)' },
-                { minAge: 24, maxAge: 60, url: 'assets/curvas/te_f_2_5.png', xValue: edadMeses, yValue: talla, xMin: 24, xMax: 60, yMin: 75, yMax: 120, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Meses', yName: 'Talla (cm)' },
-                { minAge: 60, maxAge: 228, url: 'assets/curvas/te_f_5_19.png', xValue: edadMeses, yValue: talla, xMin: 60, xMax: 228, yMin: 100, yMax: 180, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Meses', yName: 'Talla (cm)' }
+                { minAge: 0, maxAge: 24, url: 'assets/curvas/te_f_0_2.png', xValue: edadMeses, yValue: talla, xMin: 0, xMax: 24, yMin: 45, yMax: 95, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Edad (meses)', yName: 'Talla (cm)' },
+                { minAge: 24, maxAge: 60, url: 'assets/curvas/te_f_2_5.png', xValue: edadMeses, yValue: talla, xMin: 24, xMax: 60, yMin: 75, yMax: 120, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Edad (meses)', yName: 'Talla (cm)' },
+                { minAge: 60, maxAge: 228, url: 'assets/curvas/te_f_5_19.png', xValue: edadMeses, yValue: talla, xMin: 60, xMax: 228, yMin: 100, yMax: 180, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Edad (meses)', yName: 'Talla (cm)' }
             ],
             'm': [
-                { minAge: 0, maxAge: 24, url: 'assets/curvas/te_m_0_2.png', xValue: edadMeses, yValue: talla, xMin: 0, xMax: 24, yMin: 45, yMax: 95, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Meses', yName: 'Talla (cm)' },
-                { minAge: 24, maxAge: 60, url: 'assets/curvas/te_m_2_5.png', xValue: edadMeses, yValue: talla, xMin: 24, xMax: 60, yMin: 80, yMax: 120, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Meses', yName: 'Talla (cm)' },
-                { minAge: 60, maxAge: 228, url: 'assets/curvas/te_m_5_19.png', xValue: edadMeses, yValue: talla, xMin: 60, xMax: 228, yMin: 100, yMax: 200, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Meses', yName: 'Talla (cm)' }
+                { minAge: 0, maxAge: 24, url: 'assets/curvas/te_m_0_2.png', xValue: edadMeses, yValue: talla, xMin: 0, xMax: 24, yMin: 45, yMax: 95, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Edad (meses)', yName: 'Talla (cm)' },
+                { minAge: 24, maxAge: 60, url: 'assets/curvas/te_m_2_5.png', xValue: edadMeses, yValue: talla, xMin: 24, xMax: 60, yMin: 80, yMax: 120, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Edad (meses)', yName: 'Talla (cm)' },
+                { minAge: 60, maxAge: 228, url: 'assets/curvas/te_m_5_19.png', xValue: edadMeses, yValue: talla, xMin: 60, xMax: 228, yMin: 100, yMax: 200, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Edad (meses)', yName: 'Talla (cm)' }
             ]
         },
         'pt': {
             'f': [
-                { minTalla: 45, maxTalla: 110, url: 'assets/curvas/pt_f_0_2.png', xValue: talla, yValue: peso, xMin: 45, xMax: 110, yMin: 1, yMax: 23, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Talla (cm)', yName: 'Peso (kg)' },
-                { minTalla: 65, maxTalla: 120, url: 'assets/curvas/pt_f_2_5.png', xValue: talla, yValue: peso, xMin: 65, xMax: 120, yMin: 6, yMax: 29, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Talla (cm)', yName: 'Peso (kg)' }
+                { minAge: 0, maxAge: 24, minTalla: 45, maxTalla: 110, url: 'assets/curvas/pt_f_0_2.png', xValue: talla, yValue: pesoKg, xMin: 45, xMax: 110, yMin: 1, yMax: 23, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Talla (cm)', yName: 'Peso (kg)' },
+                { minAge: 24, maxAge: 60, minTalla: 65, maxTalla: 120, url: 'assets/curvas/pt_f_2_5.png', xValue: talla, yValue: pesoKg, xMin: 65, xMax: 120, yMin: 6, yMax: 29, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Talla (cm)', yName: 'Peso (kg)' }
             ],
             'm': [
-                { minTalla: 45, maxTalla: 110, url: 'assets/curvas/pt_m_0_2.png', xValue: talla, yValue: peso, xMin: 45, xMax: 110, yMin: 1, yMax: 23, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Talla (cm)', yName: 'Peso (kg)' },
-                { minTalla: 65, maxTalla: 120, url: 'assets/curvas/pt_m_2_5.png', xValue: talla, yValue: peso, xMin: 65, xMax: 120, yMin: 6, yMax: 28, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Talla (cm)', yName: 'Peso (kg)' }
+                { minAge: 0, maxAge: 24, minTalla: 45, maxTalla: 110, url: 'assets/curvas/pt_m_0_2.png', xValue: talla, yValue: pesoKg, xMin: 45, xMax: 110, yMin: 1, yMax: 23, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Talla (cm)', yName: 'Peso (kg)' },
+                { minAge: 24, maxAge: 60, minTalla: 65, maxTalla: 120, url: 'assets/curvas/pt_m_2_5.png', xValue: talla, yValue: pesoKg, xMin: 65, xMax: 120, yMin: 6, yMax: 28, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Talla (cm)', yName: 'Peso (kg)' }
             ]
         },
         'pce': {
             'f': [
-                { minAge: 0, maxAge: 24, url: 'assets/curvas/pce_f_0_2.png', xValue: edadMeses, yValue: pc, xMin: 0, xMax: 24, yMin: 30, yMax: 51, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Meses', yName: 'PC (cm)' }
+                { minAge: 0, maxAge: 24, url: 'assets/curvas/pce_f_0_2.png', xValue: edadMeses, yValue: pc, xMin: 0, xMax: 24, yMin: 30, yMax: 51, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Edad (meses)', yName: 'PC (cm)' }
             ],
             'm': [
-                { minAge: 0, maxAge: 24, url: 'assets/curvas/pce_m_0_2.png', xValue: edadMeses, yValue: pc, xMin: 0, xMax: 24, yMin: 31, yMax: 52, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Meses', yName: 'PC (cm)' }
+                { minAge: 0, maxAge: 24, url: 'assets/curvas/pce_m_0_2.png', xValue: edadMeses, yValue: pc, xMin: 0, xMax: 24, yMin: 31, yMax: 52, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Edad (meses)', yName: 'PC (cm)' }
             ]
         },
         'imc': {
             'f': [
-                { minAge: 60, maxAge: 228, url: 'assets/curvas/imc_f_5_19.png', xValue: edadMeses, yValue: imc, xMin: 60, xMax: 228, yMin: 12, yMax: 38, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Meses', yName: 'IMC (kg/m2)' }
+                { minAge: 60, maxAge: 228, url: 'assets/curvas/imc_f_5_19.png', xValue: edadMeses, yValue: imc, xMin: 60, xMax: 228, yMin: 12, yMax: 38, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Edad (meses)', yName: 'IMC (kg/m²)' }
             ],
             'm': [
-                { minAge: 60, maxAge: 228, url: 'assets/curvas/imc_m_5_19.png', xValue: edadMeses, yValue: imc, xMin: 60, xMax: 228, yMin: 12, yMax: 36, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Meses', yName: 'IMC (kg/m2)' }
+                { minAge: 60, maxAge: 228, url: 'assets/curvas/imc_m_5_19.png', xValue: edadMeses, yValue: imc, xMin: 60, xMax: 228, yMin: 12, yMax: 36, pxLeft: 6.7, pxRight: 85.4, pxBottom: 7.5, pxTop: 84.5, xName: 'Edad (meses)', yName: 'IMC (kg/m²)' }
             ]
         },
         'pittaluga_peso': {
-            'f': [{ url: 'assets/curvas/pittaluga_peso.png', xValue: egNeonatal, yValue: peso * 1000, xMin: 24, xMax: 42, yMin: 0, yMax: 4500, pxLeft: 8.5, pxRight: 94.5, pxBottom: 8.5, pxTop: 95.0, xName: 'EG Semanas', yName: 'Peso (g)' }],
-            'm': [{ url: 'assets/curvas/pittaluga_peso.png', xValue: egNeonatal, yValue: peso * 1000, xMin: 24, xMax: 42, yMin: 0, yMax: 4500, pxLeft: 8.5, pxRight: 94.5, pxBottom: 8.5, pxTop: 95.0, xName: 'EG Semanas', yName: 'Peso (g)' }]
+            'f': [{ url: 'assets/curvas/pittaluga_peso.png', xValue: egNeonatal, yValue: pesoGrams, xMin: 24, xMax: 42, yMin: 0, yMax: 4500, pxLeft: 8.5, pxRight: 94.5, pxBottom: 8.5, pxTop: 95.0, xName: 'EG (sem)', yName: 'Peso (g)' }],
+            'm': [{ url: 'assets/curvas/pittaluga_peso.png', xValue: egNeonatal, yValue: pesoGrams, xMin: 24, xMax: 42, yMin: 0, yMax: 4500, pxLeft: 8.5, pxRight: 94.5, pxBottom: 8.5, pxTop: 95.0, xName: 'EG (sem)', yName: 'Peso (g)' }]
         },
         'pittaluga_talla_pc': {
-            'f': [{ url: 'assets/curvas/pittaluga_talla_pc.png', xValue: egNeonatal, yValue: talla, yValue2: pc, xMin: 24, xMax: 42, yMin: 20, yMax: 55, pxLeft: 8.5, pxRight: 94.5, pxBottom: 8.5, pxTop: 95.0, xName: 'EG Semanas', yName: 'Talla/PC (cm)' }],
-            'm': [{ url: 'assets/curvas/pittaluga_talla_pc.png', xValue: egNeonatal, yValue: talla, yValue2: pc, xMin: 24, xMax: 42, yMin: 20, yMax: 55, pxLeft: 8.5, pxRight: 94.5, pxBottom: 8.5, pxTop: 95.0, xName: 'EG Semanas', yName: 'Talla/PC (cm)' }]
+            'f': [{ url: 'assets/curvas/pittaluga_talla_pc.png', xValue: egNeonatal, yValue: talla, yValue2: pc, xMin: 24, xMax: 42, yMin: 20, yMax: 55, pxLeft: 8.5, pxRight: 94.5, pxBottom: 8.5, pxTop: 95.0, xName: 'EG (sem)', yName: 'Talla (cm)' }],
+            'm': [{ url: 'assets/curvas/pittaluga_talla_pc.png', xValue: egNeonatal, yValue: talla, yValue2: pc, xMin: 24, xMax: 42, yMin: 20, yMax: 55, pxLeft: 8.5, pxRight: 94.5, pxBottom: 8.5, pxTop: 95.0, xName: 'EG (sem)', yName: 'Talla (cm)' }]
         }
     };
 
-    // Find the correct chart configuration
+    // Seleccionar la tabla correcta (en P/T prioriza la edad 0-2 vs 2-5 años!)
     let c = null;
     if (curveMeta[type] && curveMeta[type][sexo]) {
         const options = curveMeta[type][sexo];
-        for (let opt of options) {
-            if (opt.minAge !== undefined && edadMeses >= opt.minAge && edadMeses <= opt.maxAge) { c = opt; break; }
-            if (opt.minTalla !== undefined && talla >= opt.minTalla && talla <= opt.maxTalla) { c = opt; break; }
-            if (type === 'pittaluga_peso' || type === 'pittaluga_talla_pc') { c = opt; break; } // Pittaluga always maps
+        if (type === 'pt') {
+            if (edadMeses !== null) {
+                c = edadMeses < 24 ? options[0] : options[1];
+            } else {
+                c = options.find(opt => talla >= opt.minTalla && talla <= opt.maxTalla) || options[0];
+            }
+        } else if (isNeonateCurve) {
+            c = options[0];
+        } else {
+            if (edadMeses !== null) {
+                for (let opt of options) {
+                    if (opt.minAge !== undefined && edadMeses >= opt.minAge && edadMeses <= opt.maxAge) {
+                        c = opt;
+                        break;
+                    }
+                }
+                if (!c && edadMeses > options[options.length - 1].maxAge) c = options[options.length - 1];
+            }
+            if (!c && options.length > 0) c = options[0];
         }
-        // Fallback to the first one if no exact match (so it at least shows something)
-        if (!c && options.length > 0) c = options[0];
     }
-    
-    if (c) {
-        img.src = c.url;
-        img.onerror = () => { img.src = `https://placehold.co/800x600/8e44ad/ffffff?text=Falta+Imagen:+${encodeURIComponent(c.url)}`; };
-        
-        img.onload = () => {
-            if (c.xValue > 0) {
-                let x = Math.max(c.xMin, Math.min(c.xMax, c.xValue));
-                let xPct = c.pxLeft + ((x - c.xMin) / (c.xMax - c.xMin)) * (c.pxRight - c.pxLeft);
-                
-                // Plot dot 1 if yValue is provided and > 0
-                if (c.yValue > 0) {
-                    let y = Math.max(c.yMin, Math.min(c.yMax, c.yValue));
-                    let yPct = c.pxBottom + ((y - c.yMin) / (c.yMax - c.yMin)) * (c.pxTop - c.pxBottom);
-                    
-                    dot.style.left = `${xPct}%`;
-                    dot.style.bottom = `${yPct}%`;
-                    dot.style.display = 'block';
+
+    const plotDotsNow = () => {
+        const hasValidX = c && c.xValue !== null && !isNaN(c.xValue) && (type === 'pt' ? c.xValue > 0 : c.xValue >= 0);
+        const hasValidY1 = c && c.yValue > 0 && !isNaN(c.yValue);
+        const hasValidY2 = c && type === 'pittaluga_talla_pc' && c.yValue2 > 0 && !isNaN(c.yValue2);
+
+        if (!hasValidX || (!hasValidY1 && !hasValidY2)) {
+            dot.style.display = 'none';
+            if (dot2) dot2.style.display = 'none';
+            if (legend) {
+                legend.style.display = 'block';
+                legend.style.background = '#fffbeb';
+                legend.style.borderColor = '#fde68a';
+                legend.style.color = '#92400e';
+                if (isNeonateCurve && egNeonatal === null) {
+                    legend.innerHTML = '⚠️ Ingresa la <b>Edad Gestacional al nacer (Sem)</b> y el peso/talla para graficar el punto rojo en Pittaluga.';
+                } else if (!hasValidX) {
+                    legend.innerHTML = `⚠️ Falta ingresar <b>${c ? c.xName : 'Fecha de Nacimiento / Talla'}</b> para ubicar el punto rojo en esta tabla.`;
                 } else {
-                    dot.style.display = 'none';
-                }
-                
-                // Plot dot 2 if yValue2 is provided (e.g., PC on pittaluga_talla_pc)
-                if (type === 'pittaluga_talla_pc' && c.yValue2 > 0 && dot2) {
-                    let y2 = Math.max(c.yMin, Math.min(c.yMax, c.yValue2));
-                    let y2Pct = c.pxBottom + ((y2 - c.yMin) / (c.yMax - c.yMin)) * (c.pxTop - c.pxBottom);
-                    
-                    dot2.style.left = `${xPct}%`;
-                    dot2.style.bottom = `${y2Pct}%`;
-                    dot2.style.display = 'block';
-                }
-                
-                // Auto-classification in PES diagnostic textbox
-                let diag = document.getElementById('diagnosticoPES');
-                let interpStr = `\n[Gráfico ${type.toUpperCase()}] ${c.xName}: ${c.xValue.toFixed(1)}, ${c.yName}: ${c.yValue.toFixed(1)}`;
-                if (type === 'pittaluga_talla_pc') {
-                    interpStr = `\n[Gráfico Pittaluga Talla & PC] EG: ${c.xValue.toFixed(1)} sem, Talla: ${c.yValue.toFixed(1)} cm, PC: ${c.yValue2.toFixed(1)} cm`;
-                }
-                if (diag && !diag.value.includes(`[Gráfico ${type.toUpperCase()}]`) && !diag.value.includes('[Gráfico Pittaluga Talla & PC]')) {
-                    diag.value += interpStr;
+                    legend.innerHTML = `⚠️ Falta ingresar <b>${c ? c.yName : 'Peso / Talla / PC'}</b> para ubicar el punto rojo en esta tabla.`;
                 }
             }
+            return;
+        }
+
+        const clampedX = Math.max(c.xMin, Math.min(c.xMax, c.xValue));
+        const xPct = c.pxLeft + ((clampedX - c.xMin) / (c.xMax - c.xMin)) * (c.pxRight - c.pxLeft);
+        const xOutOfRange = c.xValue < c.xMin || c.xValue > c.xMax;
+
+        if (hasValidY1) {
+            const clampedY = Math.max(c.yMin, Math.min(c.yMax, c.yValue));
+            const yPct = c.pxBottom + ((clampedY - c.yMin) / (c.yMax - c.yMin)) * (c.pxTop - c.pxBottom);
+            dot.style.left = `${xPct}%`;
+            dot.style.bottom = `${yPct}%`;
+            dot.style.display = 'block';
+            dot.title = `${c.xName}: ${c.xValue.toFixed(1)} | ${c.yName}: ${c.yValue.toFixed(1)}`;
+        } else {
+            dot.style.display = 'none';
+        }
+
+        if (hasValidY2 && dot2) {
+            const clampedY2 = Math.max(c.yMin, Math.min(c.yMax, c.yValue2));
+            const y2Pct = c.pxBottom + ((clampedY2 - c.yMin) / (c.yMax - c.yMin)) * (c.pxTop - c.pxBottom);
+            dot2.style.left = `${xPct}%`;
+            dot2.style.bottom = `${y2Pct}%`;
+            dot2.style.display = 'block';
+            dot2.title = `${c.xName}: ${c.xValue.toFixed(1)} | PC: ${c.yValue2.toFixed(1)} cm`;
+        } else if (dot2) {
+            dot2.style.display = 'none';
+        }
+
+        // Mostrar leyenda clara con el punto rojo (y azul para PC en Pittaluga)
+        if (legend) {
+            legend.style.display = 'block';
+            legend.style.background = xOutOfRange ? '#fffbeb' : '#fef2f2';
+            legend.style.borderColor = xOutOfRange ? '#fde68a' : '#fecaca';
+            legend.style.color = xOutOfRange ? '#92400e' : '#991b1b';
+            const rangeWarn = xOutOfRange ? ` <span style="font-weight:600;">(ajustado al borde de la tabla ${c.xMin}-${c.xMax})</span>` : '';
+            if (type === 'pittaluga_talla_pc') {
+                const tTxt = hasValidY1 ? `🔴 Talla: ${c.yValue.toFixed(1)} cm` : '';
+                const pcTxt = hasValidY2 ? `🔵 PC: ${c.yValue2.toFixed(1)} cm` : '';
+                legend.innerHTML = `${[tTxt, pcTxt].filter(Boolean).join(' &nbsp;|&nbsp; ')} &nbsp;•&nbsp; EG: ${c.xValue.toFixed(1)} sem${rangeWarn}`;
+            } else {
+                const yDisplay = type === 'pittaluga_peso' ? `${Math.round(c.yValue)} g` : c.yValue.toFixed(1);
+                legend.innerHTML = `🔴 Punto del paciente: <b>${c.xName}: ${c.xValue.toFixed(1)}</b> &nbsp;|&nbsp; <b>${c.yName}: ${yDisplay}</b>${rangeWarn}`;
+            }
+        }
+
+        // Auto-clasificación en diagnóstico PES (solo al abrir manualmente)
+        if (!isAutoRefresh) {
+            const diag = document.getElementById('diagnosticoPES');
+            const marker = type === 'pittaluga_talla_pc' ? '[Gráfico Pittaluga Talla & PC]' : `[Gráfico ${type.toUpperCase()}]`;
+            let interpStr = `\n${marker} ${c.xName}: ${c.xValue.toFixed(1)}, ${c.yName}: ${c.yValue.toFixed(1)}`;
+            if (type === 'pittaluga_talla_pc') {
+                interpStr = `\n${marker} EG: ${c.xValue.toFixed(1)} sem, Talla: ${c.yValue.toFixed(1)} cm, PC: ${c.yValue2.toFixed(1)} cm`;
+            }
+            if (diag && !diag.value.includes(marker)) {
+                diag.value += interpStr;
+            }
+        }
+    };
+
+    if (c) {
+        // IMPORTANTE: Asignar onload/onerror ANTES de img.src y manejar imágenes cacheadas (img.complete)
+        img.onload = plotDotsNow;
+        img.onerror = () => {
+            img.onload = null;
+            img.src = `https://placehold.co/800x600/8e44ad/ffffff?text=Falta+Imagen:+${encodeURIComponent(c.url)}`;
         };
+        const currentAttr = img.getAttribute('src');
+        if (currentAttr === c.url && img.complete && img.naturalWidth > 0) {
+            plotDotsNow();
+        } else {
+            img.src = c.url;
+            if (img.complete && img.naturalWidth > 0) {
+                plotDotsNow();
+            }
+        }
     } else {
-        // Fallbacks (pittaluga, etc)
-        img.src = `https://placehold.co/800x600/8e44ad/ffffff?text=Curva+No+Definida+o+Fuera+de+Rango`;
+        img.onload = null;
+        img.src = 'https://placehold.co/800x600/8e44ad/ffffff?text=Curva+No+Definida+o+Fuera+de+Rango';
     }
 };
-
 window.updateCurveButtons = function() {
     const pType = document.querySelector('input[name="patientType"]:checked')?.value || 'adult';
     const pedia = document.getElementById('pediaCurves');
@@ -11250,9 +11409,24 @@ window.resetQuickEvalForm = async function() {
     // Limpiar también diagnóstico, antecedentes, fechas y campos pediátricos/neonatales
     const extraIds = [
         'diagnostico', 'fecha_ingreso_servicio', 'observaciones_generales',
-        'edadAnios', 'edadMeses', 'edadDias', 'edadGestacional',
-        'pcefalico', 'tallaMadre', 'tallaPadre', 'pesoNacimiento', 'pesoSeco'
+        'fechaNacimiento', 'egSemanasPeds', 'egDiasPeds', 'egSemanas', 'egDias',
+        'pesoAnterior', 'diasMedicion', 'pcefalico', 'specialCondition'
     ];
+    const lblAgeQ = document.getElementById('lblExactAge');
+    if (lblAgeQ) lblAgeQ.innerHTML = '--';
+    const zGridQ = document.getElementById('zscoreGrid');
+    if (zGridQ) zGridQ.innerHTML = '';
+    const premPanelQ = document.getElementById('pedsPrematurityPanel');
+    if (premPanelQ) premPanelQ.style.display = 'none';
+    const neoPanelQ = document.getElementById('neonateCorrectedAgePanel');
+    if (neoPanelQ) neoPanelQ.style.display = 'none';
+    const curveStageQ = document.getElementById('curveStage');
+    const curvePhQ = document.getElementById('curveImagePlaceholder');
+    const curveLegQ = document.getElementById('curveStatusLegend');
+    if (curveStageQ) curveStageQ.style.display = 'none';
+    if (curvePhQ) curvePhQ.style.display = 'block';
+    if (curveLegQ) curveLegQ.style.display = 'none';
+    window._activeCurveType = null;
     extraIds.forEach(id => {
         const el = document.getElementById(id);
         if (el) el.value = '';

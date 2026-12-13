@@ -1,9 +1,9 @@
-const CACHE_NAME = 'sedile-hra-v6.93';
+const CACHE_NAME = 'sedile-hra-v6.94';
 const ASSETS = [
     './',
     './index.html',
-    './style.css?v=5.02',
-    './app_core.js?v=5.02',
+    './style.css?v=5.03',
+    './app_core.js?v=5.03',
     './manifest.json',
     './logo.png',
     './libs/supabase.js',

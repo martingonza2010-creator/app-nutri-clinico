@@ -11,7 +11,7 @@
     <script src="libs/supabase.js"></script>
     <script src="libs/chart.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=5.02">
+    <link rel="stylesheet" href="style.css?v=5.03">
     <link rel="manifest" href="manifest.json">
     <style>
         #rthComparisonModal {
@@ -1584,14 +1584,17 @@
                         </div>
                     </div>
 
-                    <div id="curveDisplayArea" style="margin-top:10px; min-height:350px; background:#f9f9f9; border:2px dashed #ccc; border-radius:12px; display:flex; align-items:center; justify-content:center; position:relative; overflow:hidden;">
+                    <div id="curveStatusLegend" style="display:none; margin:0 15px 8px 15px; padding:8px 12px; border-radius:10px; background:#fef2f2; border:1px solid #fecaca; color:#991b1b; font-size:0.78rem; font-weight:700; text-align:center;"></div>
+                    <div id="curveDisplayArea" style="margin-top:6px; min-height:350px; background:#f9f9f9; border:2px dashed #ccc; border-radius:12px; display:flex; align-items:center; justify-content:center; position:relative; overflow:hidden; padding:8px;">
                         <div id="curveImagePlaceholder" style="text-align:center; color:#95a5a6;">
                             <span style="font-size:3rem; display:block; margin-bottom:10px;">🖼️</span>
                             <p>El gráfico se mostrará aquí.</p>
                         </div>
-                        <img id="curveImg" src="" style="display:none; max-width:100%; border-radius:8px;">
-                        <div id="curveDot" style="display:none; position:absolute; width:12px; height:12px; background-color:#27ae60; border:2px solid white; border-radius:50%; transform:translate(-50%, 50%); z-index:10; box-shadow:0 0 5px rgba(0,0,0,0.5);"></div>
-                        <div id="curveDot2" style="display:none; position:absolute; width:12px; height:12px; background-color:#8e44ad; border:2px solid white; border-radius:50%; transform:translate(-50%, 50%); z-index:10; box-shadow:0 0 5px rgba(0,0,0,0.5);"></div>
+                        <div id="curveStage" style="display:none; position:relative; max-width:100%; line-height:0;">
+                            <img id="curveImg" src="" style="display:block; max-width:100%; height:auto; border-radius:8px;">
+                            <div id="curveDot" class="curve-red-dot" style="display:none; position:absolute; width:14px; height:14px; background-color:#e74c3c; border:2.5px solid #ffffff; border-radius:50%; transform:translate(-50%, 50%); z-index:15; box-shadow:0 0 0 3px rgba(231,76,60,0.35), 0 2px 6px rgba(0,0,0,0.45); pointer-events:none;"></div>
+                            <div id="curveDot2" class="curve-blue-dot" style="display:none; position:absolute; width:14px; height:14px; background-color:#2563eb; border:2.5px solid #ffffff; border-radius:50%; transform:translate(-50%, 50%); z-index:15; box-shadow:0 0 0 3px rgba(37,99,235,0.35), 0 2px 6px rgba(0,0,0,0.45); pointer-events:none;"></div>
+                        </div>
                     </div>
                 </section>
 
@@ -2783,7 +2786,7 @@
         <script src="minsal_data.js"></script>
         <script src="pittaluga_data.js"></script>
         <script src="special_data.js"></script>
-        <script src="app_core.js?v=5.02"></script>
+        <script src="app_core.js?v=5.03"></script>
         <!-- RTH COMPARATOR MODAL (NEW V4.95) -->
         <div class="protocol-modal" id="rthComparisonModal">
             <div class="modal-content" style="max-width: 100%; width: 100%; border-radius: 16px;">
