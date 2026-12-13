@@ -4063,6 +4063,12 @@ function renderPediatricZScores() {
         if (ipDiag !== null) {
             printClas = `<div style="line-height:1.25;"><b>${clasD}</b><br><span style="font-size:0.62rem; color:${clasColor}; background:${clasColor}18; border:1px solid ${clasColor}40; padding:1px 5px; border-radius:4px; display:inline-block; margin-top:2px;">${ipDiag}</span></div>`;
         }
+        p.pittaluga = {
+            peso: ipDiag ? `${clasD} (${ipDiag})` : clasD,
+            talla: clasTalla,
+            pc: clasPC,
+            sem: hasEG ? sem : 0
+        };
         html += makeBadge('Peso / EG (Pittaluga)', null, printClas, clasColor);
 
         if (cm > 0) {
@@ -5923,7 +5929,7 @@ function clearAllInputsForMode(mode) {
         'goalProtKg', 'goalCHOKg', 'goalLipKg', 'valNUU', 'valNFactor',
         'altrodilla', 'cpantorrilla', 'pcefalico',
         'fechaNacimiento', 'egSemanasPeds', 'egDiasPeds', 'egSemanas', 'egDias',
-        'pesoAnterior', 'diasMedicion', 'specialCondition'
+        'pesoAnterior', 'diasMedicion', 'specialCondition', 'fortifierPercent', 'fortifierGrams'
     ];
     const lblExactAgeClear = document.getElementById('lblExactAge');
     if (lblExactAgeClear) lblExactAgeClear.innerHTML = '--';
@@ -7840,25 +7846,26 @@ Hospital Regional de Antofagasta`;
         let zImcDisplay = '--';
         let zTallaDisplay = '--';
         if (p.type === 'pediatric' || p.type === 'neonate') {
-            const m = p.exactMonths || 0;
+            const useCorrNote = document.getElementById('chkUseCorrectedAge')?.checked && p.exactMonthsCorr !== undefined && p.type === 'pediatric';
+            const m = useCorrNote ? p.exactMonthsCorr : (p.exactMonths || 0);
             const currentCm = parseFloat(cm) || (estM * 100);
-            if (p.zScores?.bmi !== undefined && !isNaN(p.zScores.bmi)) {
-                zImcDisplay = `${p.zScores.bmi > 0 ? '+' : ''}${p.zScores.bmi.toFixed(2)}`;
-            } else if (typeof getZScore === 'function' && m > 0) {
+            const primaryZ = m > 60 ? p.zScores?.bmi : p.zScores?.wfh;
+            if (primaryZ !== null && primaryZ !== undefined && !isNaN(primaryZ)) {
+                zImcDisplay = `${primaryZ > 0 ? '+' : ''}${primaryZ.toFixed(2)}`;
+            } else if (typeof getZScore === 'function' && (p.exactMonths !== undefined || m > 0)) {
                 const z = m > 60 ? getZScore('bmi', m, p.sexo, calculatedBmi) : getZScore('wfh', currentCm, p.sexo, pesoFisico);
-                if (z !== null && !isNaN(z)) zImcDisplay = `${z > 0 ? '+' : ''}${z.toFixed(2)}`;
+                if (z !== null && z !== undefined && !isNaN(z)) zImcDisplay = `${z > 0 ? '+' : ''}${z.toFixed(2)}`;
             }
-            if (p.zScores?.hfa !== undefined && !isNaN(p.zScores.hfa)) {
-                zTallaDisplay = `${p.zScores.hfa > 0 ? '+' : ''}${p.zScores.hfa.toFixed(2)}`;
-            } else if (typeof getZScore === 'function' && m > 0 && currentCm > 0) {
+            const hfaZ = p.zScores?.hfa;
+            if (hfaZ !== null && hfaZ !== undefined && !isNaN(hfaZ)) {
+                zTallaDisplay = `${hfaZ > 0 ? '+' : ''}${hfaZ.toFixed(2)}`;
+            } else if (typeof getZScore === 'function' && (p.exactMonths !== undefined || m > 0) && currentCm > 0) {
                 const z = getZScore('hfa', m, p.sexo, currentCm);
-                if (z !== null && !isNaN(z)) zTallaDisplay = `${z > 0 ? '+' : ''}${z.toFixed(2)}`;
+                if (z !== null && z !== undefined && !isNaN(z)) zTallaDisplay = `${z > 0 ? '+' : ''}${z.toFixed(2)}`;
             }
         }
-        const zImcRaw = document.getElementById('valZBMI')?.innerText;
-        const zImcVal = (zImcRaw && zImcRaw !== '--') ? zImcRaw : zImcDisplay;
-        const zTallaRaw = document.getElementById('valZHFA')?.innerText;
-        const zTallaVal = (zTallaRaw && zTallaRaw !== '--') ? zTallaRaw : zTallaDisplay;
+        const zImcVal = zImcDisplay;
+        const zTallaVal = zTallaDisplay;
 
 
 
@@ -8024,9 +8031,9 @@ o Interpretación: ${(sk.classification || 'Riesgo bajo').toUpperCase()}`;
         } else if (pMode === 'neonate') {
             const semNac = document.getElementById('egSemanas')?.value || '--';
             const diasNac = document.getElementById('egDias')?.value || '0';
-            const pittPeso = document.getElementById('valPittPeso')?.innerText || 'Pittaluga / EG';
-            const pittTalla = document.getElementById('valPittTalla')?.innerText || 'Pittaluga / EG';
-            const pittCC = document.getElementById('valPittCC')?.innerText || 'Pittaluga / EG';
+            const pittPeso = p.pittaluga?.peso || document.getElementById('valPittPeso')?.innerText || 'Pendiente';
+            const pittTalla = p.pittaluga?.talla || document.getElementById('valPittTalla')?.innerText || 'Pendiente';
+            const pittCC = p.pittaluga?.pc || document.getElementById('valPittCC')?.innerText || 'Pendiente';
 
             indicadoresText = `Indicadores nutricionales: (Curvas Intrauterinas Pittaluga / Fenton)
 o EG al nacer: ${semNac} +${diasNac} semanas
@@ -9521,7 +9528,7 @@ window.updateAdvancedNPT = (trigger) => {
     const totalProt = aa + entProt;
     const totalVol = vol + entVol;
     const reqProt = parseFloat(document.getElementById('goalProt')?.dataset.val) || 0;
-    const reqVol = parseFloat(document.getElementById('goalFluid')?.value) || 0;
+    const reqVol = parseFloat(document.getElementById('hydReq')?.innerText) || parseFloat(document.getElementById('goalFluid')?.value) || 0;
     const adeqKcal = reqKcal > 0 ? (totalKcal / reqKcal) * 100 : 0;
     const adeqProt = reqProt > 0 ? (totalProt / reqProt) * 100 : 0;
     const adeqVol = reqVol > 0 ? (totalVol / reqVol) * 100 : 0;
@@ -11410,7 +11417,7 @@ window.resetQuickEvalForm = async function() {
     const extraIds = [
         'diagnostico', 'fecha_ingreso_servicio', 'observaciones_generales',
         'fechaNacimiento', 'egSemanasPeds', 'egDiasPeds', 'egSemanas', 'egDias',
-        'pesoAnterior', 'diasMedicion', 'pcefalico', 'specialCondition'
+        'pesoAnterior', 'diasMedicion', 'pcefalico', 'specialCondition', 'fortifierPercent', 'fortifierGrams'
     ];
     const lblAgeQ = document.getElementById('lblExactAge');
     if (lblAgeQ) lblAgeQ.innerHTML = '--';
