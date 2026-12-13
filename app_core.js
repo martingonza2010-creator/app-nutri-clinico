@@ -1031,6 +1031,10 @@ function initCompactLayout() {
     if (form) {
         form.onsubmit = async (e) => {
             e.preventDefault();
+            if (window.isQuickEvalMode) {
+                showToast("⚡ Modo Evaluación Rápida: cálculo libre sin guardar datos.");
+                return;
+            }
             const isResetSignal = form.dataset.isReset === 'true';
             form.dataset.isReset = 'false';
 
@@ -2346,6 +2350,10 @@ function initEvolutionLogic() {
     const btnLog = document.getElementById('btnLogEvolution');
     if (btnLog) {
         btnLog.onclick = async () => {
+            if (window.isQuickEvalMode) {
+                showToast("⚡ Modo Evaluación Rápida: el registro de historial está desactivado.");
+                return;
+            }
             const p = AppState.patient;
             const nombre = document.getElementById('nombre')?.value;
             const peso = parseFloat(document.getElementById('peso')?.value) || 0;
@@ -3295,6 +3303,15 @@ window.setPatientTypeUI = function(mode) {
 };
 
 window.syncPatientTypeSelector = function() {
+    if (window.isQuickEvalMode) {
+        const lblAdult = document.getElementById('lblPtAdult');
+        const lblPed = document.getElementById('lblPtPediatric');
+        const lblNeo = document.getElementById('lblPtNeonate');
+        if (lblAdult) lblAdult.style.display = 'inline-block';
+        if (lblPed) lblPed.style.display = 'inline-block';
+        if (lblNeo) lblNeo.style.display = 'inline-block';
+        return;
+    }
     const activeLocStr = localStorage.getItem('activeLocation');
     if (!activeLocStr) return;
     const activeLoc = JSON.parse(activeLocStr);
@@ -6190,6 +6207,10 @@ function animateValue(id, end) {
 }
 
 async function savePrescription() {
+    if (window.isQuickEvalMode) {
+        showToast("⚡ Modo Evaluación Rápida: cálculo libre sin guardar en la nube.");
+        return;
+    }
     if (!AppState.user || !AppState.user.id) {
         alert("⚠️ Error: Sesión de usuario no válida.");
         return;
@@ -11220,8 +11241,85 @@ window.selectServiceCard = function(serviceId, serviceName, patientType) {
     }
 };
 
+window.isQuickEvalMode = false;
+
+window.resetQuickEvalForm = async function() {
+    if (typeof resetPatientForm === 'function') {
+        await resetPatientForm(true, true);
+    }
+    // Limpiar también diagnóstico, antecedentes, fechas y campos pediátricos/neonatales
+    const extraIds = [
+        'diagnostico', 'fecha_ingreso_servicio', 'observaciones_generales',
+        'edadAnios', 'edadMeses', 'edadDias', 'edadGestacional',
+        'pcefalico', 'tallaMadre', 'tallaPadre', 'pesoNacimiento', 'pesoSeco'
+    ];
+    extraIds.forEach(id => {
+        const el = document.getElementById(id);
+        if (el) el.value = '';
+    });
+    ['patologia_dm', 'patologia_hta', 'patologia_erc'].forEach(id => {
+        const cb = document.getElementById(id);
+        if (cb) cb.checked = false;
+    });
+    const lpp = document.getElementById('riesgo_lpp');
+    if (lpp) lpp.value = 'Sin evaluar';
+
+    if (typeof calculateRequirements === 'function') {
+        try { calculateRequirements(); } catch (e) {}
+    }
+    showToast("🧹 Evaluación limpia y lista para un nuevo cálculo");
+};
+
+window.enterQuickEvalMode = async function() {
+    window.isQuickEvalMode = true;
+
+    const overlay = document.getElementById('location-selector-screen');
+    if (overlay) overlay.style.display = 'none';
+
+    const mainApp = document.getElementById('main-app');
+    if (mainApp) {
+        mainApp.style.display = 'block';
+        mainApp.classList.add('quick-eval-mode');
+    }
+
+    // Mostrar nombre del colega en el header si está disponible
+    if (AppState.user && AppState.user.user_metadata) {
+        const name = AppState.user.user_metadata.full_name || AppState.user.email || 'Usuario';
+        const displayEl = document.getElementById('userNameDisplay');
+        if (displayEl) {
+            displayEl.innerHTML = `Nutricionista <b>${name}</b>`;
+        }
+    }
+
+    // Actualizar badge superior
+    const badge = document.getElementById('activeLocationBadge');
+    if (badge) {
+        badge.innerHTML = '⚡ Evaluación Rápida (Sin Guardar)';
+    }
+
+    // Habilitar los 3 tipos de paciente (Adulto, Pediátrico, Neonato) libremente
+    if (typeof window.syncPatientTypeSelector === 'function') {
+        window.syncPatientTypeSelector();
+    }
+    if (typeof window.setPatientTypeUI === 'function') {
+        window.setPatientTypeUI('adult');
+    }
+
+    // Limpiar formulario para partir en blanco sin tocar historial ni nube
+    await window.resetQuickEvalForm();
+
+    // Asegurar pestaña activa en Cálculo Nutricional (dashboard)
+    const dashTab = document.querySelector('.app-tabs .tab-btn[data-view="dashboard"]');
+    if (dashTab) dashTab.click();
+
+    showToast("⚡ Modo Evaluación Rápida activado (Sin Guardar)");
+};
+
 window.confirmLocationSelection = async function() {
     if (!selectedFloor || !selectedService) return;
+    window.isQuickEvalMode = false;
+    const mainAppReset = document.getElementById('main-app');
+    if (mainAppReset) mainAppReset.classList.remove('quick-eval-mode');
     
     const locationObj = {
         hospitalId: 'hra',
@@ -11375,6 +11473,7 @@ window.calculateTableIMC = function(patientId) {
 };
 
 window.quickUpdatePatientField = async function(id, field, value) {
+    if (window.isQuickEvalMode) return;
     let updateObj = {};
     let updatedMetadata = {};
 
@@ -13718,6 +13817,7 @@ window.renderRTHMinerals = (rthObj, vol) => {
 
 // Helper para sincronizar de inmediato cambios del paciente activo en el caché de Vista de Sala (VI/VGO)
 window.savePatientToLocalStorage = (patientObj) => {
+    if (window.isQuickEvalMode) return;
     if (!patientObj || (!patientObj.id && !patientObj.cama)) return;
     try {
         let localCache = JSON.parse(localStorage.getItem('local_ward_patients') || '[]');

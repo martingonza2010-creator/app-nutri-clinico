@@ -11,7 +11,7 @@
     <script src="libs/supabase.js"></script>
     <script src="libs/chart.js"></script>
     <script src="https://cdn.jsdelivr.net/npm/tesseract.js@5/dist/tesseract.min.js"></script>
-    <link rel="stylesheet" href="style.css?v=5.01">
+    <link rel="stylesheet" href="style.css?v=5.02">
     <link rel="manifest" href="manifest.json">
     <style>
         #rthComparisonModal {
@@ -243,6 +243,15 @@
             <button id="btnConfirmLocation" class="btn-confirm-location" disabled onclick="confirmLocationSelection()">
                 🚀 Ingresar a la Sala
             </button>
+
+            <div class="quick-eval-divider">
+                <span>o acceso directo sin sala</span>
+            </div>
+
+            <button id="btnQuickEvalMode" type="button" class="btn-quick-eval-entry" onclick="window.enterQuickEvalMode()">
+                <span class="quick-eval-title">⚡ Evaluación Nutricional Rápida (Sin Guardar)</span>
+                <span class="quick-eval-sub">Cálculo libre, Evaluación Completa y NPT sin ingresar paciente al censo ni a la nube</span>
+            </button>
         </div>
     </div>
 
@@ -377,6 +386,22 @@
             </div>
         </header>
 
+        <!-- BANNER MODO EVALUACIÓN RÁPIDA (SIN GUARDAR) -->
+        <div id="quickEvalBanner" class="quick-eval-banner" style="display: none;">
+            <div class="quick-eval-banner-info">
+                <span class="quick-eval-badge">⚡ MODO RÁPIDO • SIN GUARDAR</span>
+                <span class="quick-eval-banner-text">Evaluación libre (Adulto, Pediátrico y Neonato). Ningún dato se guarda en sala ni en la nube.</span>
+            </div>
+            <div class="quick-eval-banner-actions">
+                <button type="button" class="btn-quick-clear" onclick="window.resetQuickEvalForm()">
+                    🧹 Limpiar
+                </button>
+                <button type="button" class="btn-quick-to-ward" onclick="window.openLocationSelector(true)">
+                    🏥 Ir a una Sala
+                </button>
+            </div>
+        </div>
+
         <!-- APP TABS NAVIGATION (NEW V3.7) -->
         <nav class="app-tabs">
             <button class="tab-btn active" data-view="dashboard">
@@ -398,11 +423,12 @@
                     <div class="card-header">
                         <h3>Registro Evaluación</h3>
                         <div class="header-actions">
-                            <button class="btn-micro" id="btnAddPatient">+ Nuevo</button>
+                            <button class="btn-micro quick-eval-hide" id="btnAddPatient">+ Nuevo</button>
+                            <button type="button" class="btn-micro quick-eval-only" id="btnQuickClearInline" style="display:none; background:#f1f5f9; color:#334155; border:1px solid #cbd5e1;" onclick="window.resetQuickEvalForm()">🧹 Limpiar</button>
                         </div>
                     </div>
                     <form id="form-paciente" class="compact-form">
-                        <div class="input-row grid-col-3" style="grid-template-columns: 2fr 1fr 1fr; display: grid; gap: 10px; margin-bottom: 10px;">
+                        <div class="input-row grid-col-3 quick-eval-hide" style="grid-template-columns: 2fr 1fr 1fr; display: grid; gap: 10px; margin-bottom: 10px;">
                             <input type="text" id="nombre" placeholder="Nombre completo" required>
                             <input type="text" id="num_ficha" placeholder="N° de Ficha" style="font-size:0.85rem;">
                             <input type="text" id="fecha_ingreso_servicio" placeholder="Ingreso: DD/MM" style="font-size:0.85rem;">
@@ -422,7 +448,7 @@
                             </div>
                         </div>
                         <!-- Cama / Sala & Riesgo LPP (2 columnas) -->
-                        <div class="input-row grid-col-2" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
+                        <div class="input-row grid-col-2 quick-eval-hide" style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 10px;">
                             <input type="text" id="cama" placeholder="Cama / Sala" style="font-size:0.85rem; padding: 8px 12px; border-radius: 8px; border: 1px solid #cbd5e1; box-sizing: border-box; height: 38px;">
                             <select id="riesgo_lpp" style="font-size:0.82rem; border-radius:8px; border:1px solid #cbd5e1; padding: 6px 12px; background: white; outline: none; height: 38px; box-sizing: border-box;">
                                 <option value="Sin evaluar" selected>Riesgo LPP: Sin evaluar</option>
@@ -431,7 +457,7 @@
                                 <option value="Alto">Riesgo LPP: Alto</option>
                             </select>
                         </div>
-                        <div class="input-row" style="margin-bottom: 10px;">
+                        <div class="input-row quick-eval-hide" style="margin-bottom: 10px;">
                             <input type="text" id="observaciones_generales" placeholder="Observaciones Generales (Se muestra en la planilla del censo)" style="font-size:0.85rem; width:100%;">
                         </div>
 
@@ -982,7 +1008,7 @@
                             </div>
                         </section>
 
-                        <div class="input-row-multi" style="margin-top:15px;">
+                        <div class="input-row-multi quick-eval-hide" style="margin-top:15px;">
                             <button type="submit" class="btn-save-small" style="width:100%;">Guardar Paciente</button>
                         </div>
                     </form>
@@ -2757,7 +2783,7 @@
         <script src="minsal_data.js"></script>
         <script src="pittaluga_data.js"></script>
         <script src="special_data.js"></script>
-        <script src="app_core.js?v=4.92"></script>
+        <script src="app_core.js?v=5.02"></script>
         <!-- RTH COMPARATOR MODAL (NEW V4.95) -->
         <div class="protocol-modal" id="rthComparisonModal">
             <div class="modal-content" style="max-width: 100%; width: 100%; border-radius: 16px;">
