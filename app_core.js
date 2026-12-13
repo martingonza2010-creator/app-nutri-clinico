@@ -1096,6 +1096,13 @@ function initCompactLayout() {
                     neonatal: {
                         eg_semanas: document.getElementById('egSemanas')?.value || '',
                         eg_dias: document.getElementById('egDias')?.value || '',
+                        eg_semanas_peds: document.getElementById('egSemanasPeds')?.value || '',
+                        eg_dias_peds: document.getElementById('egDiasPeds')?.value || '',
+                        use_corrected_age: document.getElementById('chkUseCorrectedAge')?.checked ?? true,
+                        special_condition: document.getElementById('specialCondition')?.value || 'none',
+                        fortifier_percent: document.getElementById('fortifierPercent')?.value || '',
+                        peso_anterior: document.getElementById('pesoAnterior')?.value || '',
+                        dias_medicion: document.getElementById('diasMedicion')?.value || '',
                         peso_nacimiento: document.getElementById('pesoNacimiento')?.value || '',
                         talla_nacimiento: document.getElementById('tallaNacimiento')?.value || '',
                         pc_nacimiento: document.getElementById('pcNacimiento')?.value || '',
@@ -1473,28 +1480,7 @@ window.toggleMonthAccordion = function(monthKey) {
     }
 };
 
-window.reactivateDischargedPatient = async function(id) {
-    if (!supabaseClient) return;
-    if (!confirm("¿Deseas reingresar a este paciente a la sala activa?")) return;
-
-    const { data: p } = await supabaseClient.from('pacientes').select('metadata').eq('id', id).single();
-    const updatedMeta = { ...(p?.metadata || {}), service_admitted_at: new Date().toISOString() };
-    delete updatedMeta.discharged_at;
-    delete updatedMeta.deleted_at;
-
-    const { error } = await supabaseClient
-        .from('pacientes')
-        .update({ estado_sala: 'activo', metadata: updatedMeta })
-        .eq('id', id);
-
-    if (!error) {
-        showToast("↩ Paciente reingresado a la sala activa.");
-        if (typeof window.loadHistoryList === 'function') await window.loadHistoryList(true);
-        await window.renderWardBedsGrid();
-    } else {
-        alert("Error al reingresar paciente: " + error.message);
-    }
-};
+// reactivateDischargedPatient unificada más abajo para limpiar correctamente metadata.deleted_at y caché local
 
 window.renderFilteredHistory = () => {
     const list = document.getElementById('patientListContainer');
@@ -2571,15 +2557,24 @@ window.loadPatient = async (id) => {
             if (ass.edema && document.getElementById('edemaGrade')) document.getElementById('edemaGrade').value = ass.edema;
         }
 
-        // Restore Neonatal Fields
+        // Restore Neonatal & Pediatric Extra Fields
         if (data.metadata && data.metadata.neonatal) {
             const neo = data.metadata.neonatal;
-            if (neo.eg_semanas && document.getElementById('egSemanas')) document.getElementById('egSemanas').value = neo.eg_semanas;
-            if (neo.eg_dias && document.getElementById('egDias')) document.getElementById('egDias').value = neo.eg_dias;
+            if (document.getElementById('egSemanas')) document.getElementById('egSemanas').value = neo.eg_semanas || '';
+            if (document.getElementById('egDias')) document.getElementById('egDias').value = neo.eg_dias || '';
+            if (document.getElementById('egSemanasPeds')) document.getElementById('egSemanasPeds').value = neo.eg_semanas_peds || '';
+            if (document.getElementById('egDiasPeds')) document.getElementById('egDiasPeds').value = neo.eg_dias_peds || '';
+            if (document.getElementById('chkUseCorrectedAge') && neo.use_corrected_age !== undefined) {
+                document.getElementById('chkUseCorrectedAge').checked = Boolean(neo.use_corrected_age);
+            }
+            if (document.getElementById('specialCondition')) document.getElementById('specialCondition').value = neo.special_condition || 'none';
+            if (document.getElementById('fortifierPercent')) document.getElementById('fortifierPercent').value = neo.fortifier_percent || '';
+            if (document.getElementById('pesoAnterior')) document.getElementById('pesoAnterior').value = neo.peso_anterior || '';
+            if (document.getElementById('diasMedicion')) document.getElementById('diasMedicion').value = neo.dias_medicion || '';
             if (neo.peso_nacimiento && document.getElementById('pesoNacimiento')) document.getElementById('pesoNacimiento').value = neo.peso_nacimiento;
             if (neo.talla_nacimiento && document.getElementById('tallaNacimiento')) document.getElementById('tallaNacimiento').value = neo.talla_nacimiento;
             if (neo.pc_nacimiento && document.getElementById('pcNacimiento')) document.getElementById('pcNacimiento').value = neo.pc_nacimiento;
-            if (neo.pcefalico && document.getElementById('pcefalico')) document.getElementById('pcefalico').value = neo.pcefalico;
+            if (document.getElementById('pcefalico')) document.getElementById('pcefalico').value = neo.pcefalico || '';
         }
 
         // Restore Screening (NRS 2002 & STRONGkids)
@@ -7017,13 +7012,14 @@ function calcChumleaWeight() {
             }
         }
 
-        // Update UI Badges
-        if (badgeSDisplay) badgeSDisplay.innerText = `${stature.toFixed(1)} cm`;
-        if (badgeWDisplay) badgeWDisplay.innerText = `${weight.toFixed(1)} kg`;
+        // Update UI Badges (evitar pesos negativos o estimación de peso adulto en < 18 años)
+        const validWeight = (age >= 18 && weight > 0);
+        if (badgeSDisplay) badgeSDisplay.innerText = stature > 0 ? `${stature.toFixed(1)} cm` : '-- cm';
+        if (badgeWDisplay) badgeWDisplay.innerText = validWeight ? `${weight.toFixed(1)} kg` : (age > 0 && age < 18 ? 'Solo >=18a' : '-- kg');
 
         // Update hidden inputs for persistence/IA
-        if (badgeW) badgeW.value = weight.toFixed(1) + ' kg';
-        if (badgeS) badgeS.value = stature.toFixed(1) + ' cm';
+        if (badgeW) badgeW.value = validWeight ? (weight.toFixed(1) + ' kg') : '';
+        if (badgeS) badgeS.value = stature > 0 ? (stature.toFixed(1) + ' cm') : '';
     } else {
         if (badgeSDisplay) badgeSDisplay.innerText = '-- cm';
         if (badgeWDisplay) badgeWDisplay.innerText = '-- kg';
@@ -9487,14 +9483,14 @@ window.updateAdvancedNPT = (trigger) => {
         const k = parseFloat(document.getElementById('advNptK')?.value) || 0;
         osm = ((dex/vol)*5000) + ((aa/vol)*10000) + ((na/vol)*2000) + ((k/vol)*2000);
     }
-    if (document.getElementById('advNptOsm')) document.getElementById('advNptOsm').innerText = Math.round(osm);
-    if (document.getElementById('advNptGIR')) document.getElementById('advNptGIR').innerText = gir.toFixed(1);
+    if (document.getElementById('advNptOsm')) document.getElementById('advNptOsm').innerHTML = `${Math.round(osm)} <small style="font-size:0.6rem;">mOsm/L</small>`;
+    if (document.getElementById('advNptGIR')) document.getElementById('advNptGIR').innerHTML = `${gir.toFixed(1)} <small style="font-size:0.6rem;">mg/kg/m</small>`;
     const statusEl = document.getElementById('advNptStatus');
     if (statusEl) {
         statusEl.innerText = osm > 800 ? "Central" : "Periférica";
         statusEl.style.background = osm > 800 ? "#e74c3c" : "#27ae60";
     }
-    const entId = document.getElementById('advEnteralProduct').value;
+    const entId = document.getElementById('advEnteralProduct')?.value || 'none';
     const adeqMode = AppState.adequacyMode || 'goal';
     const theoreticalGET = AppState.patient?.tmt || AppState.patient?.tmt_calculated || parseFloat(document.getElementById('valGET')?.innerText) || 2000;
     const reqKcal = (adeqMode === 'get') ? theoreticalGET : (parseFloat(document.getElementById('goalTotal')?.value) || theoreticalGET);
@@ -9502,16 +9498,35 @@ window.updateAdvancedNPT = (trigger) => {
     let entPctInput = document.getElementById('advEnteralPct');
     let entVol = parseFloat(entVolInput?.value) || 0;
     let entPct = parseFloat(entPctInput?.value) || 0;
+
+    // Helper exacto de densidad calórica y proteica por 1 ml (k y p en LOCAL_FORMULAS están siempre por 100 ml en líquidos y por 100 g en polvos)
+    const getEnteralPerMl = (f) => {
+        if (!f) return { kcalPerMl: 0, protPerMl: 0 };
+        if (f.type === 'p') {
+            const dil = f.stdDil || 14;
+            return {
+                kcalPerMl: (f.k * (dil / 100)) / 100,
+                protPerMl: (f.p * (dil / 100)) / 100
+            };
+        }
+        return {
+            kcalPerMl: (f.k || 0) / 100,
+            protPerMl: (f.p || 0) / 100
+        };
+    };
+
     if (entId !== 'none' && reqKcal > 0) {
         const formula = AppState.formulas.find(f => f.id === entId);
         if (formula) {
-            const dens = formula.k / (formula.volBase || 100);
-            if (trigger === 'pct') {
-                entVol = (reqKcal * (entPct / 100)) / dens;
-                if (entVolInput) entVolInput.value = Math.round(entVol);
-            } else if (trigger === 'vol' || trigger === 'product') {
-                entPct = ((entVol * dens) / reqKcal) * 100;
-                if (entPctInput) entPctInput.value = Math.round(entPct);
+            const { kcalPerMl: dens } = getEnteralPerMl(formula);
+            if (dens > 0) {
+                if (trigger === 'pct') {
+                    entVol = (reqKcal * (entPct / 100)) / dens;
+                    if (entVolInput) entVolInput.value = Math.round(entVol);
+                } else if (trigger === 'vol' || trigger === 'product') {
+                    entPct = ((entVol * dens) / reqKcal) * 100;
+                    if (entPctInput) entPctInput.value = Math.round(entPct);
+                }
             }
         }
     }
@@ -9519,9 +9534,9 @@ window.updateAdvancedNPT = (trigger) => {
     if (entId !== 'none' && entVol > 0) {
         const f = AppState.formulas.find(f => f.id === entId);
         if (f) {
-            const base = f.volBase || 100;
-            entKcal = (entVol / base) * f.k;
-            entProt = (entVol / base) * f.p;
+            const { kcalPerMl, protPerMl } = getEnteralPerMl(f);
+            entKcal = entVol * kcalPerMl;
+            entProt = entVol * protPerMl;
         }
     }
     const totalKcal = kcalTotalNP + entKcal;
@@ -13498,16 +13513,22 @@ window.reactivateDischargedPatient = async function(id) {
 
     const dbId = await resolvePatientDbId(id);
     let patientName = '';
+    const nowIso = new Date().toISOString();
 
     if (dbId && typeof supabaseClient !== 'undefined' && supabaseClient) {
-        const { data: p } = await supabaseClient.from('pacientes').select('nombre').eq('id', dbId).maybeSingle();
+        const { data: p } = await supabaseClient.from('pacientes').select('nombre, metadata').eq('id', dbId).maybeSingle();
         if (p) patientName = p.nombre || '';
+        const updatedMeta = { ...(p?.metadata || {}), service_admitted_at: nowIso };
+        // CRÍTICO: eliminar deleted_at y discharged_at para evitar que el auto-purgado de 30 días borre a un paciente re-ingresado
+        delete updatedMeta.discharged_at;
+        delete updatedMeta.deleted_at;
 
         const { error } = await supabaseClient
             .from('pacientes')
             .update({ 
                 estado_sala: 'activo',
-                cama: '' 
+                cama: '',
+                metadata: updatedMeta
             })
             .eq('id', dbId);
 
@@ -13520,6 +13541,11 @@ window.reactivateDischargedPatient = async function(id) {
         if (idx >= 0) {
             localCache[idx].estado_sala = 'activo';
             localCache[idx].cama = '';
+            if (localCache[idx].metadata) {
+                delete localCache[idx].metadata.discharged_at;
+                delete localCache[idx].metadata.deleted_at;
+                localCache[idx].metadata.service_admitted_at = nowIso;
+            }
         }
         localStorage.setItem('local_ward_patients', JSON.stringify(localCache));
     } catch(e) {}
